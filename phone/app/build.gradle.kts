@@ -12,8 +12,25 @@ android {
         applicationId = "com.motionplay.phone"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0"
+        // CI sets the run number so each build installs over the previous one.
+        val buildNumber = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull()
+        versionCode = buildNumber ?: 1
+        versionName = if (buildNumber != null) "0.1.$buildNumber" else "0.1.0-local"
+
+        // Modern phones only; keeps the APK small.
+        ndk {
+            abiFilters += "arm64-v8a"
+        }
+    }
+
+    signingConfigs {
+        // Shared debug key so CI and local builds can update each other without reinstalling.
+        getByName("debug") {
+            storeFile = file("debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
     }
 
     buildTypes {

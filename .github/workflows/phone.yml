@@ -1,15 +1,20 @@
 name: Phone app
 
+# One build per push on any branch. Same-repo PRs show this check too.
 on:
   push:
     paths: ["phone/**", ".github/workflows/phone.yml"]
-  pull_request:
-    paths: ["phone/**", ".github/workflows/phone.yml"]
   workflow_dispatch:
+
+concurrency:
+  group: phone-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     defaults:
       run:
         working-directory: phone
@@ -21,7 +26,21 @@ jobs:
           java-version: 21
       - uses: gradle/actions/setup-gradle@v6
       - run: ./gradlew assembleDebug lintDebug
-      - uses: actions/upload-artifact@v7
-        with:
-          name: motion-play-phone-debug
-          path: phone/app/build/outputs/apk/debug/*.apk
+
+      # One release per build so update checkers see a new version. Main builds are full
+      # releases (the "latest" download link), other branches are prereleases.
+      - name: Publish build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: phone-v0.1.${{ github.run_number }}
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk motion-play-phone.apk
+          flags=()
+          [ "$GITHUB_REF_NAME" = main ] || flags+=(--prerelease)
+          gh release create "$TAG" motion-play-phone.apk "${flags[@]}" \
+            --target "$GITHUB_SHA" --title "Phone app $TAG" \
+            --notes "Built from \`${GITHUB_REF_NAME}\` at ${GITHUB_SHA::7}."
+          gh release delete phone-latest --cleanup-tag --yes 2> /dev/null || true
+          gh release list --limit 100 --json tagName,createdAt \
+            --jq '[.[] | select(.tagName | startswith("phone-v"))] | sort_by(.createdAt) | reverse | .[10:] | .[].tagName' \
+            | xargs -r -n1 gh release delete --cleanup-tag --yes

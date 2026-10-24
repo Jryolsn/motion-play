@@ -31,7 +31,12 @@ cd phone
 ./gradlew installDebug
 ```
 
-**Without a local setup:** every push builds a debug APK in GitHub Actions. Download the `motion-play-phone-debug` artifact from the workflow run and install it with `adb install` or by opening the APK on the phone.
+**Without a computer:** every push builds the app in GitHub Actions and publishes it as a GitHub release (`phone-v0.1.<run>`). Builds from `main` are full releases, other branches are prereleases. The last 10 are kept.
+
+- **Obtainium** (recommended): add `https://github.com/Jryolsn/motion-play` with prereleases included and a read-only GitHub token (the repo is private). It notifies about and installs new builds.
+- **Browser:** the latest `main` build is always at https://github.com/Jryolsn/motion-play/releases/latest/download/motion-play-phone.apk (sign in to GitHub first).
+
+All builds share the debug key in `phone/app/debug.keystore`, so a new build installs over the old one. Local builds use version code 1, so install them with `adb install -r -d` when a CI build is already on the phone.
 
 ### Tips
 

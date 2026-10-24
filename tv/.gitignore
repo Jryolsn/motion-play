@@ -1,0 +1,6 @@
+.godot/
+build/
+# Downloaded by tools/fetch_assets.sh
+addons/vrm/
+addons/Godot-MToon-Shader/
+avatars/

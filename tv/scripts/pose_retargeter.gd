@@ -1,0 +1,264 @@
+class_name PoseRetargeter
+extends RefCounted
+## Poses a humanoid Skeleton3D from MediaPipe world landmarks.
+## Torso and head get a full orientation; limbs are aimed at the next joint (swing only).
+## All math is in skeleton space, so it works whatever way the model faces.
+
+const MIN_VISIBILITY := 0.5
+
+const NOSE := 0
+const LEFT_EAR := 7
+const RIGHT_EAR := 8
+const LEFT_SHOULDER := 11
+const RIGHT_SHOULDER := 12
+const LEFT_ELBOW := 13
+const RIGHT_ELBOW := 14
+const LEFT_WRIST := 15
+const RIGHT_WRIST := 16
+const LEFT_PINKY := 17
+const RIGHT_PINKY := 18
+const LEFT_INDEX := 19
+const RIGHT_INDEX := 20
+const LEFT_HIP := 23
+const RIGHT_HIP := 24
+const LEFT_KNEE := 25
+const RIGHT_KNEE := 26
+const LEFT_ANKLE := 27
+const RIGHT_ANKLE := 28
+const LEFT_FOOT_INDEX := 31
+const RIGHT_FOOT_INDEX := 32
+
+const MIRROR_PAIRS := [
+	[1, 4], [2, 5], [3, 6], [7, 8], [9, 10], [11, 12], [13, 14], [15, 16],
+	[17, 18], [19, 20], [21, 22], [23, 24], [25, 26], [27, 28], [29, 30], [31, 32],
+]
+
+## Bone, child bone that defines its aim axis, landmarks it starts at, landmarks it points to.
+## Parents come before children.
+const LIMBS := [
+	["LeftUpperArm", "LeftLowerArm", [LEFT_SHOULDER], [LEFT_ELBOW]],
+	["LeftLowerArm", "LeftHand", [LEFT_ELBOW], [LEFT_WRIST]],
+	["LeftHand", "LeftMiddleProximal", [LEFT_WRIST], [LEFT_INDEX, LEFT_PINKY]],
+	["RightUpperArm", "RightLowerArm", [RIGHT_SHOULDER], [RIGHT_ELBOW]],
+	["RightLowerArm", "RightHand", [RIGHT_ELBOW], [RIGHT_WRIST]],
+	["RightHand", "RightMiddleProximal", [RIGHT_WRIST], [RIGHT_INDEX, RIGHT_PINKY]],
+	["LeftUpperLeg", "LeftLowerLeg", [LEFT_HIP], [LEFT_KNEE]],
+	["LeftLowerLeg", "LeftFoot", [LEFT_KNEE], [LEFT_ANKLE]],
+	["LeftFoot", "LeftToes", [LEFT_ANKLE], [LEFT_FOOT_INDEX]],
+	["RightUpperLeg", "RightLowerLeg", [RIGHT_HIP], [RIGHT_KNEE]],
+	["RightLowerLeg", "RightFoot", [RIGHT_KNEE], [RIGHT_ANKLE]],
+	["RightFoot", "RightToes", [RIGHT_ANKLE], [RIGHT_FOOT_INDEX]],
+]
+
+## Godot humanoid profile names (used by godot-vrm) and the VRoid names as a fallback.
+const BONE_ALIASES := {
+	"Hips": "J_Bip_C_Hips",
+	"Spine": "J_Bip_C_Spine",
+	"Chest": "J_Bip_C_Chest",
+	"UpperChest": "J_Bip_C_UpperChest",
+	"Neck": "J_Bip_C_Neck",
+	"Head": "J_Bip_C_Head",
+	"LeftUpperArm": "J_Bip_L_UpperArm",
+	"LeftLowerArm": "J_Bip_L_LowerArm",
+	"LeftHand": "J_Bip_L_Hand",
+	"LeftMiddleProximal": "J_Bip_L_Middle1",
+	"RightUpperArm": "J_Bip_R_UpperArm",
+	"RightLowerArm": "J_Bip_R_LowerArm",
+	"RightHand": "J_Bip_R_Hand",
+	"RightMiddleProximal": "J_Bip_R_Middle1",
+	"LeftUpperLeg": "J_Bip_L_UpperLeg",
+	"LeftLowerLeg": "J_Bip_L_LowerLeg",
+	"LeftFoot": "J_Bip_L_Foot",
+	"LeftToes": "J_Bip_L_ToeBase",
+	"RightUpperLeg": "J_Bip_R_UpperLeg",
+	"RightLowerLeg": "J_Bip_R_LowerLeg",
+	"RightFoot": "J_Bip_R_Foot",
+	"RightToes": "J_Bip_R_ToeBase",
+}
+
+const REQUIRED_BONES := ["Hips", "LeftUpperArm", "RightUpperArm", "LeftUpperLeg", "RightUpperLeg"]
+
+var skeleton: Skeleton3D
+var _bones := {}
+## Columns: the avatar's left, up and forward in skeleton space at rest.
+var _body_rest := Basis.IDENTITY
+var _rest_foot_height := 0.0
+
+
+func _init(p_skeleton: Skeleton3D) -> void:
+	skeleton = p_skeleton
+	for bone_name in BONE_ALIASES:
+		var idx := skeleton.find_bone(bone_name)
+		if idx < 0:
+			idx = skeleton.find_bone(BONE_ALIASES[bone_name])
+		if idx >= 0:
+			_bones[bone_name] = idx
+	if not is_valid():
+		return
+	_body_rest = _frame(
+		_rest_position("LeftUpperLeg") - _rest_position("RightUpperLeg"),
+		(_rest_position("LeftUpperArm") + _rest_position("RightUpperArm")) * 0.5
+			- _rest_position("Hips")
+	)
+	_rest_foot_height = _foot_height()
+
+
+func is_valid() -> bool:
+	for bone_name in REQUIRED_BONES:
+		if not _bones.has(bone_name):
+			return false
+	return true
+
+
+func missing_bones() -> PackedStringArray:
+	var missing := PackedStringArray()
+	for bone_name in BONE_ALIASES:
+		if not _bones.has(bone_name):
+			missing.append(bone_name)
+	return missing
+
+
+## The avatar's forward direction at rest, in skeleton space.
+func rest_forward() -> Vector3:
+	return _body_rest.z
+
+
+func rest_left() -> Vector3:
+	return _body_rest.x
+
+
+## Swaps left and right and flips x, so the avatar moves like a mirror image.
+static func mirrored(points: PackedVector3Array) -> PackedVector3Array:
+	var out := points.duplicate()
+	for i in out.size():
+		out[i].x = -out[i].x
+	for pair in MIRROR_PAIRS:
+		if pair[1] < out.size():
+			var a: Vector3 = out[pair[0]]
+			out[pair[0]] = out[pair[1]]
+			out[pair[1]] = a
+	return out
+
+
+static func mirrored_visibility(visibility: PackedFloat32Array) -> PackedFloat32Array:
+	var out := visibility.duplicate()
+	for pair in MIRROR_PAIRS:
+		if pair[1] < out.size():
+			var a: float = out[pair[0]]
+			out[pair[0]] = out[pair[1]]
+			out[pair[1]] = a
+	return out
+
+
+## Landmarks in Godot axes (see PosePacket), converted here to skeleton space.
+func apply(landmarks: PackedVector3Array, visibility: PackedFloat32Array) -> void:
+	if not is_valid() or landmarks.size() < 33:
+		return
+	var lm := PackedVector3Array()
+	lm.resize(landmarks.size())
+	for i in landmarks.size():
+		lm[i] = _body_rest * landmarks[i]
+
+	var hips_mid := (lm[LEFT_HIP] + lm[RIGHT_HIP]) * 0.5
+	var shoulders_mid := (lm[LEFT_SHOULDER] + lm[RIGHT_SHOULDER]) * 0.5
+	var torso_up := shoulders_mid - hips_mid
+	var rest_inverse := _body_rest.inverse()
+	var hips_turn := Quaternion(_frame(lm[LEFT_HIP] - lm[RIGHT_HIP], torso_up) * rest_inverse)
+	var chest_turn := Quaternion(
+		_frame(lm[LEFT_SHOULDER] - lm[RIGHT_SHOULDER], torso_up) * rest_inverse
+	)
+	var head_turn := chest_turn
+	if _visible(visibility, [NOSE, LEFT_EAR, RIGHT_EAR]):
+		var ear_line := lm[LEFT_EAR] - lm[RIGHT_EAR]
+		var face_forward := lm[NOSE] - (lm[LEFT_EAR] + lm[RIGHT_EAR]) * 0.5
+		head_turn = Quaternion(_frame(ear_line, face_forward.cross(ear_line)) * rest_inverse)
+
+	_turn("Hips", hips_turn)
+	_turn("Spine", hips_turn.slerp(chest_turn, 0.5))
+	_turn("Chest", chest_turn)
+	_turn("UpperChest", chest_turn)
+	_turn("Neck", chest_turn.slerp(head_turn, 0.5))
+	_turn("Head", head_turn)
+
+	for limb in LIMBS:
+		if _visible(visibility, limb[2]) and _visible(visibility, limb[3]):
+			_aim(limb[0], limb[1], _average(lm, limb[2]), _average(lm, limb[3]))
+
+	_ground_feet()
+
+
+## Rotates a bone by turn (skeleton space) relative to its rest orientation.
+func _turn(bone_name: String, turn: Quaternion) -> void:
+	var idx: int = _bones.get(bone_name, -1)
+	if idx < 0:
+		return
+	var rest := skeleton.get_bone_global_rest(idx).basis.get_rotation_quaternion()
+	skeleton.set_bone_pose_rotation(idx, (_parent_rotation(idx).inverse() * turn * rest).normalized())
+
+
+## Swings a bone so the direction to its child bone points from `from` to `to`.
+func _aim(bone_name: String, child_name: String, from: Vector3, to: Vector3) -> void:
+	var idx: int = _bones.get(bone_name, -1)
+	var child: int = _bones.get(child_name, -1)
+	if idx < 0 or child < 0:
+		return
+	var target := (to - from).normalized()
+	var axis_local := skeleton.get_bone_rest(child).origin.normalized()
+	if target.is_zero_approx() or axis_local.is_zero_approx():
+		return
+	var parent := _parent_rotation(idx)
+	var at_rest := parent * skeleton.get_bone_rest(idx).basis.get_rotation_quaternion()
+	var swing := Quaternion((at_rest * axis_local).normalized(), target)
+	skeleton.set_bone_pose_rotation(idx, (parent.inverse() * swing * at_rest).normalized())
+
+
+## Moves the hips up or down so the lower foot stays at its rest height (squats, jumps later).
+func _ground_feet() -> void:
+	var idx: int = _bones["Hips"]
+	skeleton.set_bone_pose_position(idx, skeleton.get_bone_rest(idx).origin)
+	var lift := _rest_foot_height - _foot_height()
+	var parent := _parent_rotation(idx)
+	skeleton.set_bone_pose_position(
+		idx, skeleton.get_bone_rest(idx).origin + parent.inverse() * (_body_rest.y * lift)
+	)
+
+
+func _foot_height() -> float:
+	var lowest := INF
+	for bone_name in ["LeftFoot", "RightFoot"]:
+		if _bones.has(bone_name):
+			var pos := skeleton.get_bone_global_pose(_bones[bone_name]).origin
+			lowest = minf(lowest, pos.dot(_body_rest.y))
+	return lowest if lowest != INF else 0.0
+
+
+func _parent_rotation(idx: int) -> Quaternion:
+	var parent := skeleton.get_bone_parent(idx)
+	if parent < 0:
+		return Quaternion.IDENTITY
+	return skeleton.get_bone_global_pose(parent).basis.get_rotation_quaternion()
+
+
+func _rest_position(bone_name: String) -> Vector3:
+	return skeleton.get_bone_global_rest(_bones[bone_name]).origin
+
+
+static func _visible(visibility: PackedFloat32Array, indices: Array) -> bool:
+	for i in indices:
+		if i < visibility.size() and visibility[i] < MIN_VISIBILITY:
+			return false
+	return true
+
+
+static func _average(points: PackedVector3Array, indices: Array) -> Vector3:
+	var sum := Vector3.ZERO
+	for i in indices:
+		sum += points[i]
+	return sum / indices.size()
+
+
+## Right-handed basis from a left-pointing and a roughly up-pointing vector.
+static func _frame(left: Vector3, up: Vector3) -> Basis:
+	var x := left.normalized()
+	var z := x.cross(up).normalized()
+	return Basis(x, z.cross(x), z)

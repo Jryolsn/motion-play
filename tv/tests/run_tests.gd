@@ -68,6 +68,7 @@ func _test_retargeting() -> void:
 	for frame in [30, 165, 300]:
 		var p: PosePacket = recording.packets[frame]
 		retargeter.apply(p.landmarks, p.visibility)
+		skeleton.force_update_all_bone_transforms()
 		for limb in PoseRetargeter.LIMBS:
 			_check_aim(skeleton, retargeter, p.landmarks, limb, frame)
 	avatar.free()

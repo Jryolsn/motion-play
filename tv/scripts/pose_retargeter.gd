@@ -227,7 +227,7 @@ func _foot_height() -> float:
 	var lowest := INF
 	for bone_name in ["LeftFoot", "RightFoot"]:
 		if _bones.has(bone_name):
-			var pos := skeleton.get_bone_global_pose(_bones[bone_name]).origin
+			var pos := _global_pose(_bones[bone_name]).origin
 			lowest = minf(lowest, pos.dot(_body_rest.y))
 	return lowest if lowest != INF else 0.0
 
@@ -236,7 +236,17 @@ func _parent_rotation(idx: int) -> Quaternion:
 	var parent := skeleton.get_bone_parent(idx)
 	if parent < 0:
 		return Quaternion.IDENTITY
-	return skeleton.get_bone_global_pose(parent).basis.get_rotation_quaternion()
+	return _global_pose(parent).basis.get_rotation_quaternion()
+
+
+## Built from local poses because the skeleton's cached global poses may lag behind.
+func _global_pose(idx: int) -> Transform3D:
+	var pose := skeleton.get_bone_pose(idx)
+	var parent := skeleton.get_bone_parent(idx)
+	while parent >= 0:
+		pose = skeleton.get_bone_pose(parent) * pose
+		parent = skeleton.get_bone_parent(parent)
+	return pose
 
 
 func _rest_position(bone_name: String) -> Vector3:

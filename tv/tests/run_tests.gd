@@ -64,18 +64,10 @@ func _test_retargeting() -> void:
 		return
 
 	var recording := PoseRecording.load_file("res://recordings/sample.mpose")
-	var arm := _bone(skeleton, "LeftUpperArm")
-	var probe: PosePacket = recording.packets[30]
-	print("Skeleton children: ", skeleton.get_children())
-	print("Arm pose before: ", skeleton.get_bone_pose_rotation(arm))
-	retargeter.apply(probe.landmarks, probe.visibility)
-	print("Arm pose after: ", skeleton.get_bone_pose_rotation(arm))
-	print("Arm rest: ", skeleton.get_bone_rest(arm).basis.get_rotation_quaternion())
 	# Frame 30 has the arms raised, 165 is a deep squat, 300 a twist with a reach.
 	for frame in [30, 165, 300]:
 		var p: PosePacket = recording.packets[frame]
 		retargeter.apply(p.landmarks, p.visibility)
-		skeleton.force_update_all_bone_transforms()
 		for limb in PoseRetargeter.LIMBS:
 			_check_aim(skeleton, retargeter, p.landmarks, limb, frame)
 	avatar.free()
@@ -100,7 +92,7 @@ func _check_aim(
 	)
 	var expected := (rest * (to - from)).normalized()
 	var actual := (
-		skeleton.get_bone_global_pose(child).origin - skeleton.get_bone_global_pose(bone).origin
+		_global_position(skeleton, child) - _global_position(skeleton, bone)
 	).normalized()
 	_check(
 		actual.dot(expected) > 0.995,
@@ -111,3 +103,13 @@ func _check_aim(
 func _bone(skeleton: Skeleton3D, bone_name: String) -> int:
 	var idx := skeleton.find_bone(bone_name)
 	return idx if idx >= 0 else skeleton.find_bone(PoseRetargeter.BONE_ALIASES[bone_name])
+
+
+## The skeleton's cached global poses are not refreshed in this headless run.
+func _global_position(skeleton: Skeleton3D, bone: int) -> Vector3:
+	var pose := skeleton.get_bone_pose(bone)
+	var parent := skeleton.get_bone_parent(bone)
+	while parent >= 0:
+		pose = skeleton.get_bone_pose(parent) * pose
+		parent = skeleton.get_bone_parent(parent)
+	return pose.origin

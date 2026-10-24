@@ -13,8 +13,14 @@ android {
         minSdk = 26
         targetSdk = 36
         // CI sets the run number so each build installs over the previous one.
-        versionCode = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
-        versionName = "0.1.0"
+        val buildNumber = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull()
+        versionCode = buildNumber ?: 1
+        versionName = if (buildNumber != null) "0.1.$buildNumber" else "0.1.0-local"
+
+        // Modern phones only; keeps the APK small.
+        ndk {
+            abiFilters += "arm64-v8a"
+        }
     }
 
     signingConfigs {

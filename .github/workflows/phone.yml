@@ -27,19 +27,20 @@ jobs:
       - uses: gradle/actions/setup-gradle@v6
       - run: ./gradlew assembleDebug lintDebug
 
-      # Rolling prerelease with a fixed download link, always the latest pushed build.
-      - name: Publish dev build
+      # One release per build so update checkers see a new version. Main builds are full
+      # releases (the "latest" download link), other branches are prereleases.
+      - name: Publish build
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: phone-latest
+          TAG: phone-v0.1.${{ github.run_number }}
         run: |
           cp app/build/outputs/apk/debug/app-debug.apk motion-play-phone.apk
-          git tag -f "$TAG" "$GITHUB_SHA"
-          git push -f origin "refs/tags/$TAG"
-          notes="Built from \`${GITHUB_REF_NAME}\` at ${GITHUB_SHA::7} (run ${GITHUB_RUN_NUMBER})."
-          if gh release view "$TAG" > /dev/null 2>&1; then
-            gh release edit "$TAG" --notes "$notes"
-          else
-            gh release create "$TAG" --prerelease --title "Phone app dev build" --notes "$notes"
-          fi
-          gh release upload "$TAG" motion-play-phone.apk --clobber
+          flags=()
+          [ "$GITHUB_REF_NAME" = main ] || flags+=(--prerelease)
+          gh release create "$TAG" motion-play-phone.apk "${flags[@]}" \
+            --target "$GITHUB_SHA" --title "Phone app $TAG" \
+            --notes "Built from \`${GITHUB_REF_NAME}\` at ${GITHUB_SHA::7}."
+          gh release delete phone-latest --cleanup-tag --yes 2> /dev/null || true
+          gh release list --limit 100 --json tagName,createdAt \
+            --jq '[.[] | select(.tagName | startswith("phone-v"))] | sort_by(.createdAt) | reverse | .[10:] | .[].tagName' \
+            | xargs -r -n1 gh release delete --cleanup-tag --yes

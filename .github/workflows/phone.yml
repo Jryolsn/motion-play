@@ -1,15 +1,20 @@
 name: Phone app
 
+# One build per push on any branch. Same-repo PRs show this check too.
 on:
   push:
     paths: ["phone/**", ".github/workflows/phone.yml"]
-  pull_request:
-    paths: ["phone/**", ".github/workflows/phone.yml"]
   workflow_dispatch:
+
+concurrency:
+  group: phone-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     defaults:
       run:
         working-directory: phone
@@ -21,7 +26,20 @@ jobs:
           java-version: 21
       - uses: gradle/actions/setup-gradle@v6
       - run: ./gradlew assembleDebug lintDebug
-      - uses: actions/upload-artifact@v7
-        with:
-          name: motion-play-phone-debug
-          path: phone/app/build/outputs/apk/debug/*.apk
+
+      # Rolling prerelease with a fixed download link, always the latest pushed build.
+      - name: Publish dev build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: phone-latest
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk motion-play-phone.apk
+          git tag -f "$TAG" "$GITHUB_SHA"
+          git push -f origin "refs/tags/$TAG"
+          notes="Built from \`${GITHUB_REF_NAME}\` at ${GITHUB_SHA::7} (run ${GITHUB_RUN_NUMBER})."
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release edit "$TAG" --notes "$notes"
+          else
+            gh release create "$TAG" --prerelease --title "Phone app dev build" --notes "$notes"
+          fi
+          gh release upload "$TAG" motion-play-phone.apk --clobber

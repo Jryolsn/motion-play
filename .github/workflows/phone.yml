@@ -1,0 +1,27 @@
+name: Phone app
+
+on:
+  push:
+    paths: ["phone/**", ".github/workflows/phone.yml"]
+  pull_request:
+    paths: ["phone/**", ".github/workflows/phone.yml"]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: phone
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v6
+      - run: ./gradlew assembleDebug lintDebug
+      - uses: actions/upload-artifact@v7
+        with:
+          name: motion-play-phone-debug
+          path: phone/app/build/outputs/apk/debug/*.apk

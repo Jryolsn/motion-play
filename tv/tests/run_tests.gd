@@ -64,6 +64,13 @@ func _test_retargeting() -> void:
 		return
 
 	var recording := PoseRecording.load_file("res://recordings/sample.mpose")
+	var arm := _bone(skeleton, "LeftUpperArm")
+	var probe: PosePacket = recording.packets[30]
+	print("Skeleton children: ", skeleton.get_children())
+	print("Arm pose before: ", skeleton.get_bone_pose_rotation(arm))
+	retargeter.apply(probe.landmarks, probe.visibility)
+	print("Arm pose after: ", skeleton.get_bone_pose_rotation(arm))
+	print("Arm rest: ", skeleton.get_bone_rest(arm).basis.get_rotation_quaternion())
 	# Frame 30 has the arms raised, 165 is a deep squat, 300 a twist with a reach.
 	for frame in [30, 165, 300]:
 		var p: PosePacket = recording.packets[frame]

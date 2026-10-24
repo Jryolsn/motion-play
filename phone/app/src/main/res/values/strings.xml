@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Motion Play</string>
+    <string name="switch_camera">Switch camera</string>
+    <string name="camera_permission_denied">Camera permission is required to track your movements.</string>
+    <string name="camera_unavailable">Could not open the camera.</string>
+    <string name="stats">Camera  %1$.0f fps\nPose    %2$.0f fps (%3$d ms)\nSend    %4$.0f Hz\nModel   %5$s</string>
+</resources>

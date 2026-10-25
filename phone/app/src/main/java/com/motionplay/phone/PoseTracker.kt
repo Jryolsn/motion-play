@@ -3,6 +3,7 @@ package com.motionplay.phone
 import android.content.Context
 import android.graphics.Bitmap
 import android.os.SystemClock
+import android.util.Log
 import com.google.mediapipe.framework.image.BitmapImageBuilder
 import com.google.mediapipe.tasks.core.BaseOptions
 import com.google.mediapipe.tasks.core.Delegate
@@ -43,9 +44,13 @@ class PoseTracker(
     @Volatile private var pendingModel: Model? = null
     @Volatile private var pendingDelegate: Delegate? = null
 
-    fun start() = rebuild()
+    fun start() {
+        Log.d("PoseTracker", "start() called, forcing CPU delegate")
+        delegate = Delegate.CPU
+        rebuild()
+    }
 
-    fun detect(bitmap: Bitmap) {
+    fun detect(bitmap: Bitmap, displayWidth: Int, displayHeight: Int) {
         if (pendingModel != null || pendingDelegate != null) {
             pendingModel?.let { model = it }
             pendingDelegate?.let { delegate = it }
@@ -58,8 +63,13 @@ class PoseTracker(
         val timestampMs = maxOf(SystemClock.uptimeMillis(), lastTimestampMs + 1)
         lastTimestampMs = timestampMs
         inputRate.tick(timestampMs)
+        _lastDisplayWidth = displayWidth
+        _lastDisplayHeight = displayHeight
         current.detectAsync(BitmapImageBuilder(bitmap).build(), timestampMs)
     }
+
+    @Volatile private var _lastDisplayWidth = 0
+    @Volatile private var _lastDisplayHeight = 0
 
     fun close() {
         landmarker?.close()
@@ -67,10 +77,12 @@ class PoseTracker(
     }
 
     private fun rebuild() {
+        Log.d("PoseTracker", "rebuild() called: model=$model delegate=$delegate")
         close()
         landmarker = try {
             create(model, delegate)
         } catch (e: Exception) {
+            Log.e("PoseTracker", "create() failed with $delegate, trying CPU", e)
             if (delegate == Delegate.GPU) {
                 delegate = Delegate.CPU
                 runCatching { create(model, delegate) }.getOrNull()
@@ -79,9 +91,11 @@ class PoseTracker(
             }
         }
         if (landmarker == null) {
+            Log.e("PoseTracker", "landmarker is null after rebuild, calling onError")
             listener.onError("Could not start pose detection")
             return
         }
+        Log.d("PoseTracker", "rebuild() success")
         configStartedAt = SystemClock.uptimeMillis()
         inputRate.reset()
         inferenceRate.reset()
@@ -89,27 +103,35 @@ class PoseTracker(
     }
 
     private fun create(model: Model, delegate: Delegate): PoseLandmarker {
+        val modelPath = model.assetName
+        Log.d("PoseTracker", "Creating PoseLandmarker: model=$modelPath delegate=$delegate")
         val baseOptions = BaseOptions.builder()
-            .setModelAssetPath(model.assetName)
+            .setModelAssetPath(modelPath)
             .setDelegate(delegate)
             .build()
+        Log.d("PoseTracker", "BaseOptions built")
         val options = PoseLandmarker.PoseLandmarkerOptions.builder()
             .setBaseOptions(baseOptions)
             .setRunningMode(RunningMode.LIVE_STREAM)
             .setNumPoses(1)
-            .setMinPoseDetectionConfidence(0.5f)
-            .setMinPosePresenceConfidence(0.5f)
-            .setMinTrackingConfidence(0.5f)
+            .setMinPoseDetectionConfidence(0.1f)
+            .setMinPosePresenceConfidence(0.1f)
+            .setMinTrackingConfidence(0.1f)
             .setResultListener { result, input -> handleResult(result, input.width, input.height) }
             .setErrorListener { handleError() }
             .build()
-        return PoseLandmarker.createFromOptions(context, options)
+        Log.d("PoseTracker", "Options built, calling createFromOptions")
+        val landmarker = PoseLandmarker.createFromOptions(context, options)
+        Log.d("PoseTracker", "PoseLandmarker created successfully")
+        return landmarker
     }
 
     private fun handleResult(result: PoseLandmarkerResult, width: Int, height: Int) {
         val now = SystemClock.uptimeMillis()
         inferenceRate.tick(now)
-        listener.onPose(result, width, height, now - result.timestampMs())
+        val dispW = _lastDisplayWidth
+        val dispH = _lastDisplayHeight
+        listener.onPose(result, dispW, dispH, now - result.timestampMs())
 
         // Only downgrade when inference drops frames, not when the camera itself is slow.
         val warmedUp = now - configStartedAt > WARMUP_MS

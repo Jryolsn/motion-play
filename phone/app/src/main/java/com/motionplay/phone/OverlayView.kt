@@ -18,6 +18,9 @@ class OverlayView(context: Context, attrs: AttributeSet?) : View(context, attrs)
 
     @Volatile private var frame: Frame? = null
 
+    /** Flip horizontally to match a mirrored preview (front camera). */
+    @Volatile var mirrored = false
+
     private val linePaint = Paint().apply {
         color = Color.rgb(0, 200, 255)
         strokeWidth = 8f
@@ -42,7 +45,8 @@ class OverlayView(context: Context, attrs: AttributeSet?) : View(context, attrs)
         val scale = max(width.toFloat() / current.imageWidth, height.toFloat() / current.imageHeight)
         val offsetX = (width - current.imageWidth * scale) / 2f
         val offsetY = (height - current.imageHeight * scale) / 2f
-        fun x(l: NormalizedLandmark) = l.x() * current.imageWidth * scale + offsetX
+        val flip = mirrored
+        fun x(l: NormalizedLandmark) = (if (flip) 1f - l.x() else l.x()) * current.imageWidth * scale + offsetX
         fun y(l: NormalizedLandmark) = l.y() * current.imageHeight * scale + offsetY
         fun visible(l: NormalizedLandmark) = l.visibility().orElse(1f) >= MIN_VISIBILITY
 

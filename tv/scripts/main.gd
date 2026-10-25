@@ -1,23 +1,40 @@
 extends Node3D
-## Shows the avatar and drives it from a pose source (a recorded file for now).
+## Shows the avatar and drives it from a live UDP pose stream or a recorded file.
 
 const AVATAR_PATH := "res://avatars/avatar.vrm"
 const RECORDING_PATH := "res://recordings/sample.mpose"
+## Fall back to the recording when no live packet has arrived for this long.
+const LIVE_TIMEOUT_MS := 2000
 
 ## Move like a mirror image: raise your right hand and the avatar's hand on that side goes up.
 @export var mirror := true
 
 var _retargeter: PoseRetargeter
 var _recording: PoseRecording
+var _receiver: UdpPoseReceiver
 var _filter := OneEuroFilter.new()
-var _last_packet: PosePacket
+## Newest packet from the phone, not yet shown.
+var _live_packet: PosePacket
+## Packet most recently applied to the avatar.
+var _shown_packet: PosePacket
 var _status := ""
+var _using_live := false
 var _hud: Label
+var _last_live_time := -LIVE_TIMEOUT_MS
 
 
 func _ready() -> void:
 	_build_stage()
 	_recording = PoseRecording.load_file(RECORDING_PATH)
+
+	_receiver = UdpPoseReceiver.new()
+	_receiver.packet_received.connect(_on_packet_received)
+	var err := _receiver.start()
+	if err != OK:
+		_status = "UDP-lyssnare misslyckades: %s" % err
+	else:
+		_status = "Väntar på telefon (port %d)..." % _receiver.port
+
 	var avatar_scene := load(AVATAR_PATH) as PackedScene
 	if avatar_scene == null:
 		_status = "Avatar saknas: %s" % AVATAR_PATH
@@ -37,20 +54,46 @@ func _ready() -> void:
 
 
 func _process(delta: float) -> void:
-	if _retargeter != null and _retargeter.is_valid() and _recording != null:
-		_show(_recording.advance(delta))
-	_hud.text = "Inspelning · %d fps%s" % [
-		Engine.get_frames_per_second(), "\n" + _status if _status else ""
+	if _receiver != null:
+		_receiver.poll()
+
+	var live := Time.get_ticks_msec() - _last_live_time < LIVE_TIMEOUT_MS
+	if live != _using_live:
+		_using_live = live
+		_status = "Live från telefon" if live else "Ingen live-data, visar inspelning"
+		_filter.reset()
+
+	if _retargeter != null and _retargeter.is_valid():
+		var packet: PosePacket = null
+		if _using_live:
+			packet = _live_packet
+		elif _recording != null:
+			packet = _recording.advance(delta)
+		if packet != null and packet != _shown_packet:
+			_show(packet)
+
+	var source := "Live" if _using_live else "Inspelning"
+	_hud.text = "%s · %d fps%s" % [
+		source, Engine.get_frames_per_second(), "\n" + _status if _status else ""
 	]
 
 
-func _show(packet: PosePacket) -> void:
-	if packet == _last_packet:
+func _on_packet_received(packet: PosePacket) -> void:
+	# UDP can reorder packets; ignore anything older than what we already have.
+	if _live_packet != null and _using_live and packet.sequence <= _live_packet.sequence \
+			and _live_packet.sequence - packet.sequence < 1000:
 		return
+	_last_live_time = Time.get_ticks_msec()
+	_live_packet = packet
+
+
+func _show(packet: PosePacket) -> void:
 	var dt := 0.0
-	if _last_packet != null and packet.timestamp_ms > _last_packet.timestamp_ms:
-		dt = (packet.timestamp_ms - _last_packet.timestamp_ms) / 1000.0
-	_last_packet = packet
+	if _shown_packet != null and packet.timestamp_ms > _shown_packet.timestamp_ms:
+		dt = (packet.timestamp_ms - _shown_packet.timestamp_ms) / 1000.0
+		if dt > 0.5:
+			dt = 0.0
+	_shown_packet = packet
 	var points := _filter.filter(packet.landmarks, dt)
 	var visibility := packet.visibility
 	if mirror:

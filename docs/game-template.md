@@ -21,6 +21,8 @@ On the TV, left/right on the remote switches game and OK restarts it. The choice
 | `_game_restart()` | OK on the remote. Clears `ui` and calls `_game_start()` by default. |
 | `player_in_view()` | False while the framing hints ask the player to move. Pause timers on it. |
 | `stage.body_offset`, `stage.player_offset` | Avatar and player position in meters (see AGENT.md). |
+| `stage.hand_screen_positions()` | The avatar's hands on screen, 0..1. |
+| `stage.left_grip`, `stage.hand_closed`, `grip_changed` | Hand closing, from the finger tracking. |
 
 ## Per-game settings
 
@@ -31,3 +33,11 @@ Turn off the framing hints with `show_framing_hints = false` in `motion`, and th
 ## Example: Härma posen
 
 `tv/games/copy_pose/`: a stick figure shows a pose, the player copies it with the arms and holds it for 0.6 s to score. Eight poses per round, six seconds each, then a new round. `PoseMatcher` compares arm segment angles seen from the front; `CopyPoseRound` holds the rules.
+
+## Example: Fånga stjärnorna
+
+`tv/games/catch_stars/`: stars fall from the top and the player catches them with the avatar's hands for one minute. Shows how to use `stage.hand_screen_positions()` and sideways movement. Rules in `StarRound`.
+
+## Best scores
+
+`best_score()` and `save_best(score)` keep one record per game title in `user://prefs.cfg`.

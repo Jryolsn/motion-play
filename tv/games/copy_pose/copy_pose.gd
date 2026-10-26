@@ -12,6 +12,7 @@ var _info: Label
 var _meter: ProgressBar
 var _flash := 0.0
 var _restart_in := 0.0
+var _record := false
 
 
 func _init() -> void:
@@ -75,6 +76,7 @@ func _process(delta: float) -> void:
 		_flash = 0.5
 	if _round.state == CopyPoseRound.State.DONE:
 		_restart_in = RESTART_DELAY
+		_record = save_best(_round.score)
 	_flash = maxf(_flash - delta, 0.0)
 	_show()
 
@@ -82,7 +84,10 @@ func _process(delta: float) -> void:
 func _show() -> void:
 	if _round.state == CopyPoseRound.State.DONE:
 		_title.text = "Klart!"
-		_info.text = "%d av %d poäng\nNy runda strax..." % [_round.score, CopyPoseRound.ROUND_POSES]
+		_info.text = "%d av %d poäng\n%s\nNy runda strax..." % [
+			_round.score, CopyPoseRound.ROUND_POSES,
+			"Nytt rekord!" if _record else "Rekord: %d" % best_score()
+		]
 		_meter.value = 0.0
 		return
 	_title.text = _round.pose_name()

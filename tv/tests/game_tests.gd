@@ -42,3 +42,19 @@ static func run(check: Callable) -> void:
 	for i in CopyPoseRound.ROUND_POSES:
 		game_round.update(90.0, CopyPoseRound.POSE_TIME + 0.1)
 	check.call(game_round.state == CopyPoseRound.State.DONE and game_round.score == 1, "round ends after its poses")
+
+	var stars := StarRound.new(2)
+	stars.update(0.01, PackedVector2Array())
+	check.call(stars.stars.size() == 1, "a star appears at the start")
+	var star := stars.stars[0]
+	check.call(absf(star.x - 0.5) <= StarRound.SPREAD, "stars start within reach")
+	check.call(stars.update(0.01, PackedVector2Array([star])) == 1 and stars.score == 1, "a hand on a star catches it")
+	stars.update(1.5, PackedVector2Array([Vector2(-1, -1)]))
+	var falling := stars.stars.size()
+	check.call(falling == 1 and stars.stars[0].y > 0.2, "stars fall")
+	var y := stars.stars[0].y
+	stars.update(1.0, PackedVector2Array(), true)
+	check.call(stars.stars[0].y == y, "paused stars stay")
+	for i in 70:
+		stars.update(1.0, PackedVector2Array())
+	check.call(stars.state == StarRound.State.DONE and stars.stars.is_empty(), "the round ends after a minute")

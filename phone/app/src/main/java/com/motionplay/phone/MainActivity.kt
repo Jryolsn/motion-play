@@ -7,6 +7,7 @@ import android.graphics.Matrix
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Size
 import android.view.WindowManager
 import android.widget.Button
@@ -25,6 +26,7 @@ import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
+import com.google.mediapipe.tasks.components.containers.NormalizedLandmark
 import com.google.mediapipe.tasks.core.Delegate
 import com.google.mediapipe.tasks.vision.poselandmarker.PoseLandmarkerResult
 import java.net.InetAddress
@@ -39,6 +41,7 @@ class MainActivity : AppCompatActivity(), PoseTracker.Listener {
 
     private lateinit var analysisExecutor: ExecutorService
     private lateinit var tracker: PoseTracker
+    private lateinit var handTracker: HandTracker
     private lateinit var sampler: FixedRateSampler<PoseFrame>
     private lateinit var tvDiscovery: TvDiscovery
     @Volatile private var udpSender: UdpSender? = null
@@ -53,6 +56,8 @@ class MainActivity : AppCompatActivity(), PoseTracker.Listener {
     @Volatile private var configLabel = ""
     @Volatile private var errorMessage: String? = null
     @Volatile private var connectionStatus = ""
+    @Volatile private var handsEnabled = true
+    @Volatile private var lastPose: List<NormalizedLandmark>? = null
 
     private val requestCameraPermission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -68,6 +73,7 @@ class MainActivity : AppCompatActivity(), PoseTracker.Listener {
                 latencyMs,
                 sendRate.perSecond(),
                 configLabel,
+                handsLabel(),
                 connectionStatus,
             )
             uiHandler.postDelayed(this, STATS_INTERVAL_MS)
@@ -91,6 +97,17 @@ class MainActivity : AppCompatActivity(), PoseTracker.Listener {
             startCamera()
         }
         findViewById<Button>(R.id.manual_connect).setOnClickListener { showManualConnectDialog() }
+        // Hands can be compared off with: adb shell am start -n <package>/.MainActivity --es hands off
+        handsEnabled = intent.getStringExtra("hands") != "off"
+        val handsButton = findViewById<Button>(R.id.toggle_hands)
+        handsButton.setText(if (handsEnabled) R.string.hands_on else R.string.hands_off)
+        handsButton.setOnClickListener {
+            handsEnabled = !handsEnabled
+            handsButton.setText(if (handsEnabled) R.string.hands_on else R.string.hands_off)
+            overlay.setCrops(emptyList(), BooleanArray(0))
+            // The hands need the sharper camera frame; without them the pose gets by with less.
+            startCamera()
+        }
 
         analysisExecutor = Executors.newSingleThreadExecutor()
         // Lite is the default: on device its world landmarks drive the avatar far better than
@@ -98,11 +115,15 @@ class MainActivity : AppCompatActivity(), PoseTracker.Listener {
         val full = intent.getStringExtra("model") == "full"
         val startModel = if (full) PoseTracker.Model.FULL else PoseTracker.Model.LITE
         tracker = PoseTracker(applicationContext, this, startModel)
-        analysisExecutor.execute { tracker.start() }
+        handTracker = HandTracker(applicationContext)
+        analysisExecutor.execute {
+            tracker.start()
+            handTracker.start()
+        }
 
         sampler = FixedRateSampler(SEND_RATE_HZ) { frame ->
             sendRate.tick()
-            udpSender?.send(frame.result, frame.imageWidth, frame.imageHeight)
+            udpSender?.send(frame.result, frame.imageWidth, frame.imageHeight, frame.hands)
         }
         sampler.start()
 
@@ -132,7 +153,10 @@ class MainActivity : AppCompatActivity(), PoseTracker.Listener {
         sampler.stop()
         udpSender?.close()
         tvDiscovery.stop()
-        analysisExecutor.execute { tracker.close() }
+        analysisExecutor.execute {
+            tracker.close()
+            handTracker.close()
+        }
         analysisExecutor.shutdown()
         super.onDestroy()
     }
@@ -151,7 +175,7 @@ class MainActivity : AppCompatActivity(), PoseTracker.Listener {
                 .setAspectRatioStrategy(aspectRatio)
                 .setResolutionStrategy(
                     ResolutionStrategy(
-                        Size(640, 480),
+                        if (handsEnabled) Size(1280, 960) else Size(640, 480),
                         ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER,
                     ),
                 )
@@ -177,27 +201,45 @@ class MainActivity : AppCompatActivity(), PoseTracker.Listener {
     private fun analyze(image: ImageProxy) {
         cameraRate.tick()
         overlay.mirrored = lensFacing == CameraSelector.LENS_FACING_FRONT
-        tracker.detect(image.use { toUprightBitmap(it) })
+        val rotation = image.imageInfo.rotationDegrees
+        val source = image.use { it.toBitmap() }
+        tracker.detect(toUprightBitmap(source, rotation))
+        if (handsEnabled) {
+            handTracker.detect(source, rotation, lastPose)
+            overlay.setCrops(handTracker.crops, handTracker.found)
+        }
     }
 
     /**
-     * Rotates the camera frame so the person is upright. It is not mirrored, so MediaPipe sees
-     * the real scene and its left/right landmarks are the person's real left/right. The overlay
-     * and the TV do their own mirroring.
+     * Rotates the camera frame so the person is upright, scaled down to what the pose model
+     * needs. It is not mirrored, so MediaPipe sees the real scene and its left/right landmarks
+     * are the person's real left/right. The overlay and the TV do their own mirroring.
      */
-    private fun toUprightBitmap(image: ImageProxy): Bitmap {
-        val source = image.toBitmap()
-        val rotation = image.imageInfo.rotationDegrees
-        if (rotation == 0) return source
-        val matrix = Matrix().apply { postRotate(rotation.toFloat()) }
+    private fun toUprightBitmap(source: Bitmap, rotation: Int): Bitmap {
+        val scale = minOf(1f, POSE_INPUT_SIZE.toFloat() / maxOf(source.width, source.height))
+        if (rotation == 0 && scale == 1f) return source
+        val matrix = Matrix().apply {
+            postRotate(rotation.toFloat())
+            postScale(scale, scale)
+        }
         return Bitmap.createBitmap(source, 0, 0, source.width, source.height, matrix, true)
+    }
+
+    private fun handsLabel(): String {
+        if (!handsEnabled) return getString(R.string.hands_stats_off)
+        val found = handTracker.found
+        return getString(R.string.hands_stats, handTracker.rate.perSecond(), found.count { it })
     }
 
     override fun onPose(result: PoseLandmarkerResult, imageWidth: Int, imageHeight: Int, latencyMs: Long) {
         poseRate.tick()
         this.latencyMs = latencyMs
         overlay.setPose(result, imageWidth, imageHeight)
-        if (result.worldLandmarks().isNotEmpty()) sampler.offer(PoseFrame(result, imageWidth, imageHeight))
+        lastPose = result.landmarks().firstOrNull()
+        val hands = handTracker.latest?.takeIf {
+            handsEnabled && SystemClock.uptimeMillis() - it.timestampMs < HAND_MAX_AGE_MS
+        }
+        if (result.worldLandmarks().isNotEmpty()) sampler.offer(PoseFrame(result, imageWidth, imageHeight, hands))
     }
 
     override fun onConfigChanged(model: PoseTracker.Model, delegate: Delegate) {
@@ -247,6 +289,8 @@ class MainActivity : AppCompatActivity(), PoseTracker.Listener {
 
     private companion object {
         const val SEND_RATE_HZ = 30
+        const val POSE_INPUT_SIZE = 640
+        const val HAND_MAX_AGE_MS = 200L
         const val STATS_INTERVAL_MS = 500L
         const val TV_PORT = 5005
         const val PREF_TV_IP = "tv_ip"

@@ -8,7 +8,7 @@ All numbers are little-endian.
 |---|---|---|
 | 0 | 4 | Magic `MPOS` (ASCII) |
 | 4 | 1 | Version, `1` |
-| 5 | 1 | Flags: bit 0 = image landmarks follow (other bits `0`) |
+| 5 | 1 | Flags: bit 0 = image landmarks follow, bit 1 = hands follow (other bits `0`) |
 | 6 | 2 | Landmark count `n` (u16), 33 for MediaPipe Pose |
 | 8 | 4 | Sequence number (u32), increases by one per packet |
 | 12 | 4 | Timestamp in milliseconds (u32), phone clock |
@@ -25,7 +25,16 @@ If flag bit 0 is set, the image landmarks follow the world landmarks:
 
 Image landmarks are MediaPipe's normalized landmarks: `x` and `y` from 0 to 1 across the upright, unmirrored camera frame, `y` down. The TV uses them to place the avatar in the room (sideways, jump, forward/back).
 
-A 33-landmark packet is 544 bytes without image landmarks and 812 bytes with them. Older recordings without image landmarks still play; the avatar then stays in place.
+If flag bit 1 is set, two hands follow (after the image landmarks if bit 0 is set): the person's left hand, then their right.
+
+| Offset in hand | Size | Field |
+|---|---|---|
+| 0 | 4 | Found: `1` if the hand was tracked, `0` if not (float32) |
+| 4 | 12 × 21 | Hand world landmarks: `x`, `y`, `z` as float32, zeros if not found |
+
+Hand landmarks are MediaPipe Hand Landmarker **world** landmarks in its [21-point order](https://ai.google.dev/edge/mediapipe/solutions/vision/hand_landmarker): meters, origin near the hand's center, same axes as the pose world landmarks. Each hand block is 256 bytes. The TV uses only the bend of each finger joint from them.
+
+A 33-landmark packet is 544 bytes without image landmarks, 812 bytes with them and 1324 bytes with hands too. Older recordings without image landmarks still play; the avatar then stays in place.
 
 ## Discovery beacon
 

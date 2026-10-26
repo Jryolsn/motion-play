@@ -76,6 +76,10 @@ val modelBaseUrl = "https://storage.googleapis.com/mediapipe-models/pose_landmar
 val downloadPoseModels = tasks.register<DownloadPoseModels>("downloadPoseModels") {
     models.put("pose_landmarker_lite.task", "$modelBaseUrl/pose_landmarker_lite/float16/latest/pose_landmarker_lite.task")
     models.put("pose_landmarker_full.task", "$modelBaseUrl/pose_landmarker_full/float16/latest/pose_landmarker_full.task")
+    models.put(
+        "hand_landmarker.task",
+        "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/latest/hand_landmarker.task",
+    )
     outputDir.set(layout.buildDirectory.dir("generated/poseModels"))
 }
 

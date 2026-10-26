@@ -37,6 +37,14 @@
         android:text="@string/switch_camera" />
 
     <Button
+        android:id="@+id/toggle_hands"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom|center_horizontal"
+        android:layout_margin="24dp"
+        android:text="@string/hands_on" />
+
+    <Button
         android:id="@+id/manual_connect"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"

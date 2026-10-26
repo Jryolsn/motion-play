@@ -9,6 +9,10 @@ const LANDMARK_SIZE := 16
 ## Flag bit: image landmarks follow the world landmarks.
 const FLAG_IMAGE_LANDMARKS := 1
 const IMAGE_LANDMARK_SIZE := 8
+## Flag bit: both hands' landmarks follow (after the image landmarks, if any).
+const FLAG_HANDS := 2
+const HAND_LANDMARKS := 21
+const HAND_SIZE := 4 + HAND_LANDMARKS * 12
 
 var sequence := 0
 var timestamp_ms := 0
@@ -20,18 +24,26 @@ var visibility := PackedFloat32Array()
 var image_landmarks := PackedVector2Array()
 ## Camera frame width / height.
 var image_aspect := 0.0
+## The person's left and right hand: 21 MediaPipe hand world landmarks each in Godot axes,
+## empty if that hand was not found. Empty array if the sender did not track hands.
+var hands: Array[PackedVector3Array] = []
 
 
 static func size_for(count: int, flags := 0) -> int:
 	var size := HEADER_SIZE + count * LANDMARK_SIZE
 	if flags & FLAG_IMAGE_LANDMARKS:
 		size += 4 + count * IMAGE_LANDMARK_SIZE
+	if flags & FLAG_HANDS:
+		size += 2 * HAND_SIZE
 	return size
 
 
 ## Bytes this packet takes on the wire.
 func byte_size() -> int:
-	return size_for(landmarks.size(), FLAG_IMAGE_LANDMARKS if not image_landmarks.is_empty() else 0)
+	var flags := FLAG_IMAGE_LANDMARKS if not image_landmarks.is_empty() else 0
+	if not hands.is_empty():
+		flags |= FLAG_HANDS
+	return size_for(landmarks.size(), flags)
 
 
 ## Returns null if the bytes at offset are not a complete packet.
@@ -69,4 +81,16 @@ static func decode(bytes: PackedByteArray, offset := 0) -> PosePacket:
 				bytes.decode_float(p) * packet.image_aspect, bytes.decode_float(p + 4)
 			)
 			p += IMAGE_LANDMARK_SIZE
+	if flags & FLAG_HANDS:
+		for hand in 2:
+			var points := PackedVector3Array()
+			if bytes.decode_float(p) > 0.0:
+				points.resize(HAND_LANDMARKS)
+				for i in HAND_LANDMARKS:
+					var q := p + 4 + i * 12
+					points[i] = Vector3(
+						bytes.decode_float(q), -bytes.decode_float(q + 4), -bytes.decode_float(q + 8)
+					)
+			packet.hands.append(points)
+			p += HAND_SIZE
 	return packet

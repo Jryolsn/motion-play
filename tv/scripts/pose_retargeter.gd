@@ -97,6 +97,26 @@ const LEG_BONES := [
 	"LeftUpperLeg", "LeftLowerLeg", "LeftFoot", "RightUpperLeg", "RightLowerLeg", "RightFoot"
 ]
 
+## Finger bones per finger (thumb first), three each from the knuckle out, as Godot humanoid,
+## VRoid and Rigify names. "%s" is Left/Right in the first, L/R in the others.
+const FINGER_BONES := [
+	[["%sThumbMetacarpal", "%sThumbProximal", "%sThumbDistal"],
+		["J_Bip_%s_Thumb1", "J_Bip_%s_Thumb2", "J_Bip_%s_Thumb3"],
+		["DEF-thumb.01.%s", "DEF-thumb.02.%s", "DEF-thumb.03.%s"]],
+	[["%sIndexProximal", "%sIndexIntermediate", "%sIndexDistal"],
+		["J_Bip_%s_Index1", "J_Bip_%s_Index2", "J_Bip_%s_Index3"],
+		["DEF-f_index.01.%s", "DEF-f_index.02.%s", "DEF-f_index.03.%s"]],
+	[["%sMiddleProximal", "%sMiddleIntermediate", "%sMiddleDistal"],
+		["J_Bip_%s_Middle1", "J_Bip_%s_Middle2", "J_Bip_%s_Middle3"],
+		["DEF-f_middle.01.%s", "DEF-f_middle.02.%s", "DEF-f_middle.03.%s"]],
+	[["%sRingProximal", "%sRingIntermediate", "%sRingDistal"],
+		["J_Bip_%s_Ring1", "J_Bip_%s_Ring2", "J_Bip_%s_Ring3"],
+		["DEF-f_ring.01.%s", "DEF-f_ring.02.%s", "DEF-f_ring.03.%s"]],
+	[["%sLittleProximal", "%sLittleIntermediate", "%sLittleDistal"],
+		["J_Bip_%s_Little1", "J_Bip_%s_Little2", "J_Bip_%s_Little3"],
+		["DEF-f_pinky.01.%s", "DEF-f_pinky.02.%s", "DEF-f_pinky.03.%s"]],
+]
+
 const REQUIRED_BONES := ["Hips", "LeftUpperArm", "RightUpperArm", "LeftUpperLeg", "RightUpperLeg"]
 
 var skeleton: Skeleton3D
@@ -106,6 +126,9 @@ var _body_rest := Basis.IDENTITY
 var _rest_foot_height := 0.0
 ## Bone name -> the joint's pointing direction at rest, in that bone's local space.
 var _pole_local := {}
+## "Left"/"Right" -> per finger and bone: [bone index, curl axis in the bone's local space,
+## bend at rest]. Missing if the avatar lacks any finger bone on that side.
+var _fingers := {}
 
 
 func _init(p_skeleton: Skeleton3D) -> void:
@@ -114,6 +137,8 @@ func _init(p_skeleton: Skeleton3D) -> void:
 		var idx := find_bone(skeleton, bone_name)
 		if idx >= 0:
 			_bones[bone_name] = idx
+	for side in ["Left", "Right"]:
+		_setup_fingers(side)
 	if not is_valid():
 		return
 	_body_rest = _frame(
@@ -261,6 +286,69 @@ func apply(landmarks: PackedVector3Array, visibility: PackedFloat32Array) -> voi
 			_twist_hand(side[0], lm[side[2]] - lm[side[3]])
 
 	_ground_feet()
+
+
+func has_fingers(side: String) -> bool:
+	return _fingers.has(side)
+
+
+## Bends the avatar's fingers on `side` ("Left"/"Right", the avatar's own) to HandPose.bends,
+## blended from rest by `weight` (0 = rest pose).
+func apply_fingers(side: String, finger_bends: PackedVector3Array, weight := 1.0) -> void:
+	if not _fingers.has(side):
+		return
+	var fingers: Array = _fingers[side]
+	for f in fingers.size():
+		for k in 3:
+			var bone: Array = fingers[f][k]
+			var idx: int = bone[0]
+			var delta := 0.0
+			if f < finger_bends.size():
+				delta = (finger_bends[f][k] - bone[2]) * weight
+			var rest := skeleton.get_bone_rest(idx).basis.get_rotation_quaternion()
+			skeleton.set_bone_pose_rotation(idx, (rest * Quaternion(bone[1], delta)).normalized())
+
+
+## Finds the finger bones and measures, in the rest pose, the same bends HandPose measures on
+## the landmarks, so the avatar's own rest curl is not added on top.
+func _setup_fingers(side: String) -> void:
+	var hand := find_bone(skeleton, side + "Hand")
+	if hand < 0:
+		return
+	var letter := side.substr(0, 1)
+	var found := []
+	for names in FINGER_BONES:
+		var bones := PackedInt32Array()
+		for k in 3:
+			var idx := -1
+			for i in names.size():
+				if idx < 0:
+					idx = skeleton.find_bone(names[i][k] % (side if i == 0 else letter))
+			if idx < 0:
+				return
+			bones.append(idx)
+		found.append(bones)
+	var head := func(idx: int) -> Vector3: return skeleton.get_bone_global_rest(idx).origin
+	var wrist: Vector3 = head.call(hand)
+	var normal := HandPose.palm_normal(
+		wrist, head.call(found[1][0]), head.call(found[4][0]), side == "Left"
+	)
+	var fingers := []
+	for f in found.size():
+		var h0: Vector3 = head.call(found[f][0])
+		var h1: Vector3 = head.call(found[f][1])
+		var h2: Vector3 = head.call(found[f][2])
+		var axis := HandPose.curl_axis(h1 - h0, normal)
+		var inner := HandPose.bend(h1 - h0, h2 - h1, axis)
+		var rest_bends := Vector3(0.0, inner, 0.0) if f == 0 \
+			else Vector3(HandPose.bend(h0 - wrist, h1 - h0, axis), inner, 0.0)
+		var bones := []
+		for k in 3:
+			var idx: int = found[f][k]
+			var rest := skeleton.get_bone_global_rest(idx).basis.get_rotation_quaternion()
+			bones.append([idx, (rest.inverse() * axis).normalized(), rest_bends[k]])
+		fingers.append(bones)
+	_fingers[side] = fingers
 
 
 ## Rotates a bone by turn (skeleton space) relative to its rest orientation.

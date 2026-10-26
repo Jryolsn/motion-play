@@ -8,7 +8,7 @@ Motion Play: control a character on Android TV with your body. A phone camera tr
 
 | Path | What | Stack |
 |---|---|---|
-| `phone/` | Pose tracking app | Kotlin, CameraX, MediaPipe Pose Landmarker |
+| `phone/` | Pose and hand tracking app | Kotlin, CameraX, MediaPipe Pose and Hand Landmarker |
 | `tv/` | Avatar app for Android TV | Godot 4.7, GDScript |
 | `docs/` | Specs (`pose-protocol.md` is the packet format shared by UDP and recordings) and status | Markdown |
 
@@ -20,7 +20,13 @@ The TV app is meant as a template for future games. `tv/scripts/body_motion_sett
 - Per axis: `move_sideways`, `move_vertical` (jump), `move_depth` (forward/back), each with a gain and a limit. Turning an axis off locks it.
 - `camera_fov` (only affects forward/back), smoothing (`smoothing_min_cutoff`, `smoothing_beta`).
 
-Games can read `main.gd`'s `body_offset` (avatar, after settings) and `player_offset` (player, raw meters), listen to `jumped`, and call `recenter()` to take the current distance as home. `BodyPlacement` turns the image landmarks into those meters.
+- Hands: `track_fingers` (bend the avatar's fingers), `grip_closed` / `grip_open` (thresholds for a closed hand).
+
+Games can read `main.gd`'s `left_grip` / `right_grip` (0 open hand, 1 fist) and `hand_closed`, and listen to `grip_changed(side, closed)`; these work even with `track_fingers` off. Games can also read `main.gd`'s `body_offset` (avatar, after settings) and `player_offset` (player, raw meters), listen to `jumped`, and call `recenter()` to take the current distance as home. `BodyPlacement` turns the image landmarks into those meters. `HandPose` turns hand landmarks into finger bends.
+
+## Hand tracking
+
+At 2-3 m a hand is only ~60-70 px tall even in a 1280x960 frame, so the phone does not run the hand model on the whole frame. `HandTracker` cuts a square around each wrist (placed from the previous pose) out of the full-resolution frame and puts both side by side in one 448x224 image, so one inference covers both hands. The pose model still gets a 640 px frame. Hands can be switched off on the phone (button, or `--es hands off`), which also drops the camera back to 640x480.
 
 ## Build and test
 

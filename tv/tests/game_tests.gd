@@ -93,7 +93,10 @@ static func smoke(check: Callable, root: Node) -> void:
 		var game := (load(path) as GDScript).new() as MotionGame
 		game.stage = stage
 		stage.add_child(game)
-		check.call(game.ui != null, "%s builds its UI" % path)
+		# Nodes added during SceneTree._initialize don't get _ready yet.
+		if game.ui == null:
+			game._ready()
+		check.call(game.ui != null and game.ui.get_child_count() > 0, "%s builds its UI" % path)
 		for i in 200:
 			stage.pose_updated.emit(points, visibility)
 			if i % 20 == 0:
@@ -102,6 +105,6 @@ static func smoke(check: Callable, root: Node) -> void:
 			game._process(0.1)
 		game._game_restart()
 		game._process(0.1)
-		check.call(game.is_inside_tree(), "%s keeps running after a restart" % path)
+		check.call(game.ui.get_child_count() > 0, "%s rebuilds its UI after a restart" % path)
 		game.free()
 	stage.free()

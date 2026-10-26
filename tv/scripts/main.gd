@@ -158,6 +158,9 @@ func _process(delta: float) -> void:
 	framing_hint = _framing.hint if _using_live else FramingGuide.Hint.NONE
 	_framing_label.text = "" if not settings.show_framing_hints \
 		else _framing.text() if _using_live else "Starta Motion Play på telefonen för att spela"
+	if _game != null and _using_live and framing_hint != FramingGuide.Hint.NONE \
+			and settings.show_framing_hints:
+		_framing_label.text += "\nSpelet väntar på dig"
 
 	var source := "Live" if _using_live else "Inspelning"
 	_hud.visible = _show_hud and (_game == null or _game.show_debug_hud)

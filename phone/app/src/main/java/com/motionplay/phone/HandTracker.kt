@@ -15,6 +15,7 @@ import com.google.mediapipe.tasks.core.Delegate
 import com.google.mediapipe.tasks.vision.core.RunningMode
 import com.google.mediapipe.tasks.vision.handlandmarker.HandLandmarker
 import com.google.mediapipe.tasks.vision.handlandmarker.HandLandmarkerResult
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
@@ -32,8 +33,14 @@ class HandTracker(private val context: Context) {
     /** Hand world landmarks (meters, MediaPipe axes) per side, null if not found. */
     class Hands(val left: FloatArray?, val right: FloatArray?, val timestampMs: Long)
 
-    /** Where the tiles were cut from, in upright normalized frame coordinates, for the overlay. */
-    class Crop(val centerX: Float, val centerY: Float, val size: Float)
+    /**
+     * Where a tile was cut from, in upright normalized frame coordinates: the center, and the
+     * side in frame heights. [aspect] is the frame's width / height.
+     */
+    class Crop(val centerX: Float, val centerY: Float, val size: Float, val aspect: Float) {
+        /** A point in the tile (0..1 both ways) in normalized frame coordinates. */
+        fun toFrame(u: Float, v: Float) = Pair(centerX + (u - 0.5f) * size / aspect, centerY + (v - 0.5f) * size)
+    }
 
     @Volatile var latest: Hands? = null
         private set
@@ -41,12 +48,17 @@ class HandTracker(private val context: Context) {
         private set
     @Volatile var found = booleanArrayOf(false, false)
         private set
+    /** Per side, the hand's 21 image points as x, y pairs in normalized frame coordinates. */
+    @Volatile var imagePoints: List<FloatArray?> = listOf(null, null)
+        private set
 
     val rate = RateMeter()
 
     private var landmarker: HandLandmarker? = null
     private var delegate = Delegate.GPU
     private var lastTimestampMs = 0L
+    // Crops per inference timestamp, so results map back to the crops they were cut with.
+    private val submitted = ConcurrentHashMap<Long, List<Crop?>>()
     private val paint = Paint(Paint.FILTER_BITMAP_FLAG)
     @Volatile private var failed = false
 
@@ -100,11 +112,14 @@ class HandTracker(private val context: Context) {
         if (newCrops.all { it == null }) {
             latest = Hands(null, null, SystemClock.uptimeMillis())
             found = booleanArrayOf(false, false)
+            imagePoints = listOf(null, null)
             return
         }
 
         val timestampMs = maxOf(SystemClock.uptimeMillis(), lastTimestampMs + 1)
         lastTimestampMs = timestampMs
+        if (submitted.size > MAX_PENDING) submitted.clear()
+        submitted[timestampMs] = newCrops
         current.detectAsync(BitmapImageBuilder(tiles).build(), timestampMs)
     }
 
@@ -136,7 +151,9 @@ class HandTracker(private val context: Context) {
         rate.tick()
         // A hand belongs to the tile its wrist is in; the tile tells which side it is.
         val best = arrayOfNulls<FloatArray>(2)
+        val bestImage = arrayOfNulls<FloatArray>(2)
         val bestScore = floatArrayOf(-1f, -1f)
+        val usedCrops = submitted.remove(result.timestampMs())
         for (i in result.landmarks().indices) {
             val slot = if (result.landmarks()[i][0].x() < 0.5f) 0 else 1
             val score = result.handedness().getOrNull(i)?.firstOrNull()?.score() ?: 0f
@@ -150,7 +167,18 @@ class HandTracker(private val context: Context) {
                     out[j * 3 + 2] = l.z()
                 }
             }
+            val crop = usedCrops?.getOrNull(slot)
+            bestImage[slot] = crop?.let {
+                FloatArray(HAND_LANDMARKS * 2).also { out ->
+                    result.landmarks()[i].forEachIndexed { j, l ->
+                        val (x, y) = it.toFrame(l.x() * 2 - slot, l.y())
+                        out[j * 2] = x
+                        out[j * 2 + 1] = y
+                    }
+                }
+            }
         }
+        imagePoints = bestImage.toList()
         found = booleanArrayOf(best[0] != null, best[1] != null)
         latest = Hands(best[0], best[1], SystemClock.uptimeMillis())
     }
@@ -169,7 +197,7 @@ class HandTracker(private val context: Context) {
         val size = min(max(max(hand * 3.5f, forearm), MIN_CROP_PX), height * 0.5f)
         val centerX = px(wrist) + (knuckleX - px(wrist)) * 0.6f
         val centerY = py(wrist) + (knuckleY - py(wrist)) * 0.6f
-        return Crop(centerX / width, centerY / height, size / height)
+        return Crop(centerX / width, centerY / height, size / height, width / height)
     }
 
     private enum class Side(val elbow: Int, val wrist: Int, val pinky: Int, val index: Int) {
@@ -183,6 +211,7 @@ class HandTracker(private val context: Context) {
         private const val TILE = 224
         private const val MIN_CROP_PX = 48f
         private const val MIN_WRIST_VISIBILITY = 0.3f
+        private const val MAX_PENDING = 8
         private val SIDES = listOf(Side.LEFT, Side.RIGHT)
     }
 }

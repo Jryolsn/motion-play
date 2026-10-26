@@ -243,7 +243,7 @@ class MainActivity : AppCompatActivity(), PoseTracker.Listener, SensorEventListe
         // The throttle skips frames when the pose falls behind and pauses hands on a hot phone.
         if (handsEnabled && handThrottle.shouldRun(handFrame++)) {
             handTracker.detect(source, rotation, lastPose)
-            overlay.setCrops(handTracker.crops, handTracker.found)
+            overlay.setCrops(handTracker.crops, handTracker.found, handTracker.imagePoints)
         }
     }
 

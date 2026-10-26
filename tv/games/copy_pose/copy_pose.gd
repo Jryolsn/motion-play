@@ -6,6 +6,7 @@ const RESTART_DELAY := 6.0
 
 var _round: CopyPoseRound
 var _error := 180.0
+var _segment_errors := PackedFloat32Array()
 var _figure
 var _title: Label
 var _info: Label
@@ -61,6 +62,7 @@ func _game_start() -> void:
 
 func _game_pose(points: PackedVector3Array, visibility: PackedFloat32Array) -> void:
 	_error = PoseMatcher.error(points, visibility, _round.target())
+	_segment_errors = PoseMatcher.segment_errors(points, visibility, _round.target())
 
 
 func _process(delta: float) -> void:
@@ -92,6 +94,10 @@ func _show() -> void:
 		return
 	_title.text = _round.pose_name()
 	_figure.target = _round.target()
+	var wrong: Array[bool] = []
+	for i in PoseMatcher.SEGMENTS.size():
+		wrong.append(i < _segment_errors.size() and _segment_errors[i] > CopyPoseRound.MAX_ERROR)
+	_figure.wrong = wrong
 	_figure.color = Color(0.4, 1.0, 0.5) if _flash > 0.0 or _round.hold > 0.0 else Color.WHITE
 	_meter.value = _round.hold
 	_info.text = "Pose %d/%d · %d poäng · %d s" % [

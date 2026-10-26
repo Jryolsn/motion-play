@@ -13,6 +13,9 @@ func _initialize() -> void:
 	_test_placement()
 	_test_settings()
 	_test_facing_camera()
+	_test_hand_bends()
+	_test_hand_packet()
+	_test_fingers_reach_landmarks()
 	print("Tests done, %d failure(s)" % _failures)
 	quit(1 if _failures > 0 else 0)
 
@@ -132,6 +135,7 @@ func _test_retargeting() -> void:
 			_check_aim(skeleton, retargeter, p.landmarks, limb, frame)
 		_check_knuckles(skeleton, retargeter, p.landmarks, frame)
 		_check_poles(retargeter, p.landmarks, frame)
+	_check_avatar_fingers(skeleton, retargeter)
 	avatar.free()
 
 
@@ -218,3 +222,177 @@ func _check_poles(retargeter: PoseRetargeter, lm: PackedVector3Array, frame: int
 		actual = (actual - axis * actual.dot(axis)).normalized()
 		var dot := actual.dot(expected.normalized())
 		_check(dot > 0.99, "frame %d: %s bends the right way (dot %.3f)" % [frame, pole[0], dot])
+
+
+const HAND_CURLS := [
+	Vector3(0, 0.4, 0.3), Vector3(0.3, 0.8, 0.5), Vector3(1.2, 1.5, 0.9), Vector3(0.1, 0.2, 0.1),
+	Vector3(0.6, 1.0, 0.4),
+]
+
+
+## A person's hand in Godot axes, palm towards the camera, fingers up, each joint bent by
+## `curls` (HandPose.bends order). The right hand is the left one mirrored.
+static func _make_hand(left: bool, curls: Array) -> PackedVector3Array:
+	var normal := Vector3(0, 0, 1)
+	var bases := [
+		Vector3(-0.03, 0.02, 0.01), Vector3(-0.025, 0.09, 0), Vector3(-0.008, 0.095, 0),
+		Vector3(0.008, 0.09, 0), Vector3(0.022, 0.08, 0),
+	]
+	var points := PackedVector3Array()
+	points.resize(21)
+	for f in 5:
+		var dir := Vector3(-1, 1, 0).normalized() if f == 0 else Vector3.UP
+		var axis := HandPose.curl_axis(dir, normal)
+		var lengths := [0.035, 0.03, 0.025] if f == 0 else [0.04, 0.025, 0.02]
+		var c: Vector3 = curls[f]
+		# The thumb's first segment (CMC to MCP) is not bent.
+		var angles := [0.0, c.y, c.z] if f == 0 else [c.x, c.y, c.z]
+		var point: Vector3 = bases[f]
+		var b: int = HandPose.FINGER_BASE[f]
+		points[b] = point
+		for k in 3:
+			dir = Quaternion(axis, angles[k]) * dir
+			point += dir * lengths[k]
+			points[b + k + 1] = point
+	if not left:
+		for i in points.size():
+			points[i].x = -points[i].x
+	return points
+
+
+func _test_hand_bends() -> void:
+	var straight := []
+	straight.resize(5)
+	straight.fill(Vector3.ZERO)
+	for left in [true, false]:
+		var flat := HandPose.bends(_make_hand(left, straight), left)
+		var curled := HandPose.bends(_make_hand(left, HAND_CURLS), left)
+		for f in 5:
+			_check(flat[f].length() < 0.01, "straight finger %d has no bend (%s)" % [f, flat[f]])
+			_check(
+				curled[f].distance_to(HAND_CURLS[f]) < 0.01,
+				"finger %d bends %s, expected %s" % [f, curled[f], HAND_CURLS[f]]
+			)
+		_check(HandPose.grip(flat) < 0.05, "open hand has no grip")
+	var fist := []
+	fist.resize(5)
+	fist.fill(Vector3(1.4, 1.6, 0.8))
+	_check(HandPose.grip(HandPose.bends(_make_hand(true, fist), true)) > 0.95, "fist grips")
+	var backwards := []
+	backwards.resize(5)
+	backwards.fill(Vector3(-0.3, 0, 0))
+	_check(
+		HandPose.bends(_make_hand(true, backwards), true)[1].x < -0.2,
+		"a finger bent back has a negative bend"
+	)
+
+
+func _test_hand_packet() -> void:
+	var hand := _make_hand(true, HAND_CURLS)
+	var bytes := PackedByteArray()
+	bytes.resize(PosePacket.size_for(33, PosePacket.FLAG_HANDS))
+	bytes.encode_u32(0, 0x534F504D)
+	bytes[4] = PosePacket.VERSION
+	bytes[5] = PosePacket.FLAG_HANDS
+	bytes.encode_u16(6, 33)
+	var p := PosePacket.HEADER_SIZE + 33 * PosePacket.LANDMARK_SIZE
+	bytes.encode_float(p, 1.0)
+	for i in 21:
+		# The phone sends MediaPipe axes: y down, z away from the camera.
+		bytes.encode_float(p + 4 + i * 12, hand[i].x)
+		bytes.encode_float(p + 8 + i * 12, -hand[i].y)
+		bytes.encode_float(p + 12 + i * 12, -hand[i].z)
+	var packet := PosePacket.decode(bytes)
+	_check(packet != null and packet.hands.size() == 2, "packet with hands decodes")
+	if packet == null or packet.hands.size() != 2:
+		return
+	_check(
+		packet.hands[0].size() == 21 and packet.hands[0][8].is_equal_approx(hand[8]),
+		"left hand round-trips"
+	)
+	_check(packet.hands[1].is_empty(), "missing right hand is empty")
+	_check(packet.byte_size() == bytes.size(), "byte size counts the hands")
+
+
+## On a skeleton built from the straight landmark hand, the bends should put the joints where
+## the bent landmarks are.
+func _test_fingers_reach_landmarks() -> void:
+	var straight := []
+	straight.resize(5)
+	straight.fill(Vector3.ZERO)
+	var rest := _make_hand(true, straight)
+	var bent := _make_hand(true, HAND_CURLS)
+	var skeleton := Skeleton3D.new()
+	skeleton.add_bone("LeftHand")
+	var names := ["Thumb", "Index", "Middle", "Ring", "Little"]
+	for f in 5:
+		var b: int = HandPose.FINGER_BASE[f]
+		var parent := 0
+		var parts: Array = ["Metacarpal", "Proximal", "Distal"] if f == 0 \
+			else ["Proximal", "Intermediate", "Distal"]
+		for k in 3:
+			var idx := skeleton.add_bone("Left%s%s" % [names[f], parts[k]])
+			skeleton.set_bone_parent(idx, parent)
+			var from := Vector3.ZERO if k == 0 else rest[b + k - 1]
+			skeleton.set_bone_rest(idx, Transform3D(Basis.IDENTITY, rest[b + k] - from))
+			parent = idx
+	skeleton.reset_bone_poses()
+	var retargeter := PoseRetargeter.new(skeleton)
+	_check(retargeter.has_fingers("Left"), "synthetic hand has finger bones")
+	retargeter.apply_fingers("Left", HandPose.bends(bent, true))
+	for f in 5:
+		var b: int = HandPose.FINGER_BASE[f]
+		var last := skeleton.find_bone("Left%sDistal" % names[f])
+		var got := _global_position(skeleton, last)
+		_check(
+			got.distance_to(bent[b + 2]) < 0.002,
+			"finger %d joint at %s, expected %s" % [f, got, bent[b + 2]]
+		)
+	retargeter.apply_fingers("Left", HandPose.bends(bent, true), 0.0)
+	var index_end := skeleton.find_bone("LeftIndexDistal")
+	_check(
+		_global_position(skeleton, index_end).distance_to(rest[7]) < 0.001,
+		"weight 0 is the rest pose"
+	)
+	skeleton.free()
+
+
+## The avatar's own fingers should bend towards its palm by the requested amount.
+func _check_avatar_fingers(skeleton: Skeleton3D, retargeter: PoseRetargeter) -> void:
+	for side in ["Left", "Right"]:
+		_check(retargeter.has_fingers(side), "avatar has %s finger bones" % side)
+		if not retargeter.has_fingers(side):
+			var names := PackedStringArray()
+			for i in skeleton.get_bone_count():
+				names.append(skeleton.get_bone_name(i))
+			print("Bone names: ", ", ".join(names))
+			continue
+		var bends := PackedVector3Array(HAND_CURLS)
+		retargeter.apply_fingers(side, bends)
+		var hand := _global_position(skeleton, _bone(skeleton, side + "Hand"))
+		var heads := []
+		for f in 5:
+			var joints := []
+			for k in 3:
+				joints.append(_global_position(skeleton, _finger_bone(skeleton, side, f, k)))
+			heads.append(joints)
+		var normal := HandPose.palm_normal(hand, heads[1][0], heads[4][0], side == "Left")
+		for f in range(1, 5):
+			var axis := HandPose.curl_axis(heads[f][1] - heads[f][0], normal)
+			var pip := HandPose.bend(heads[f][1] - heads[f][0], heads[f][2] - heads[f][1], axis)
+			var mcp := HandPose.bend(heads[f][0] - hand, heads[f][1] - heads[f][0], axis)
+			var want: Vector3 = HAND_CURLS[f]
+			_check(
+				absf(mcp - want.x) < 0.05 and absf(pip - want.y) < 0.05,
+				"%s finger %d bends (%.2f, %.2f), expected (%.2f, %.2f)" % [side, f, mcp, pip, want.x, want.y]
+			)
+		retargeter.apply_fingers(side, bends, 0.0)
+
+
+func _finger_bone(skeleton: Skeleton3D, side: String, f: int, k: int) -> int:
+	for i in PoseRetargeter.FINGER_BONES[f].size():
+		var pattern: String = PoseRetargeter.FINGER_BONES[f][i][k]
+		var idx := skeleton.find_bone(pattern % (side if i == 0 else side.substr(0, 1)))
+		if idx >= 0:
+			return idx
+	return -1

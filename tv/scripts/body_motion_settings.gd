@@ -31,6 +31,14 @@ extends Resource
 ## Phone camera field of view along the long side of the frame, in degrees.
 @export_range(30.0, 120.0, 1.0) var camera_fov := 65.0
 
+@export_group("Hands")
+## Bend the avatar's fingers from the phone's hand tracking. The grip values and grip signal
+## in main.gd work either way.
+@export var track_fingers := true
+## Grip (0 open, 1 fist) above which a hand counts as closed, and below which it opens again.
+@export_range(0.0, 1.0, 0.05) var grip_closed := 0.6
+@export_range(0.0, 1.0, 0.05) var grip_open := 0.35
+
 @export_group("Smoothing")
 ## Lower is smoother when standing still but lags more.
 @export_range(0.05, 10.0, 0.05) var smoothing_min_cutoff := 1.0

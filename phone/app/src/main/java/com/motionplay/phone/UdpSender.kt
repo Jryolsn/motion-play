@@ -14,7 +14,7 @@ class UdpSender(val address: InetAddress, val port: Int) {
     private val buffer = ByteBuffer.allocate(PACKET_SIZE).order(ByteOrder.LITTLE_ENDIAN)
     private var sequence = 0
 
-    fun send(result: PoseLandmarkerResult, imageWidth: Int, imageHeight: Int) {
+    fun send(result: PoseLandmarkerResult, imageWidth: Int, imageHeight: Int, hands: HandTracker.Hands?) {
         val world = result.worldLandmarks().firstOrNull() ?: return
         // Visibility is only reliably filled in on the normalized landmarks.
         val image = result.landmarks().firstOrNull() ?: return
@@ -23,7 +23,8 @@ class UdpSender(val address: InetAddress, val port: Int) {
         buffer.clear()
         buffer.putInt(MAGIC)
         buffer.put(VERSION.toByte())
-        buffer.put(FLAG_IMAGE_LANDMARKS.toByte())
+        val flags = if (hands != null) FLAG_IMAGE_LANDMARKS or FLAG_HANDS else FLAG_IMAGE_LANDMARKS
+        buffer.put(flags.toByte())
         buffer.putShort(LANDMARK_COUNT.toShort())
         buffer.putInt(sequence++)
         buffer.putInt(System.currentTimeMillis().toInt())
@@ -39,6 +40,12 @@ class UdpSender(val address: InetAddress, val port: Int) {
             buffer.putFloat(image[i].x())
             buffer.putFloat(image[i].y())
         }
+        if (hands != null) {
+            for (hand in listOf(hands.left, hands.right)) {
+                buffer.putFloat(if (hand != null) 1f else 0f)
+                for (j in 0 until HandTracker.HAND_LANDMARKS * 3) buffer.putFloat(hand?.get(j) ?: 0f)
+            }
+        }
         try {
             socket.send(DatagramPacket(buffer.array(), buffer.position(), address, port))
         } catch (e: Exception) {
@@ -53,10 +60,17 @@ class UdpSender(val address: InetAddress, val port: Int) {
         private const val MAGIC = 0x534F504D // "MPOS" little-endian
         private const val VERSION = 1
         private const val FLAG_IMAGE_LANDMARKS = 1
+        private const val FLAG_HANDS = 2
         const val LANDMARK_COUNT = 33
-        private const val PACKET_SIZE = 16 + LANDMARK_COUNT * 16 + 4 + LANDMARK_COUNT * 8
+        private const val PACKET_SIZE =
+            16 + LANDMARK_COUNT * 16 + 4 + LANDMARK_COUNT * 8 + 2 * (4 + HandTracker.HAND_LANDMARKS * 12)
     }
 }
 
-/** A pose result with the size of the upright frame it was detected in. */
-class PoseFrame(val result: PoseLandmarkerResult, val imageWidth: Int, val imageHeight: Int)
+/** A pose result with the size of the upright frame it was detected in, and the newest hands. */
+class PoseFrame(
+    val result: PoseLandmarkerResult,
+    val imageWidth: Int,
+    val imageHeight: Int,
+    val hands: HandTracker.Hands?,
+)

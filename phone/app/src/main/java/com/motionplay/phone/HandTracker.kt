@@ -1,0 +1,188 @@
+package com.motionplay.phone
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Matrix
+import android.graphics.Paint
+import android.graphics.RectF
+import android.os.SystemClock
+import com.google.mediapipe.framework.image.BitmapImageBuilder
+import com.google.mediapipe.tasks.components.containers.NormalizedLandmark
+import com.google.mediapipe.tasks.core.BaseOptions
+import com.google.mediapipe.tasks.core.Delegate
+import com.google.mediapipe.tasks.vision.core.RunningMode
+import com.google.mediapipe.tasks.vision.handlandmarker.HandLandmarker
+import com.google.mediapipe.tasks.vision.handlandmarker.HandLandmarkerResult
+import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.min
+
+/**
+ * Tracks the fingers with MediaPipe Hand Landmarker. At playing distance a hand is only a few
+ * dozen pixels, so instead of the whole frame it looks at a square around each wrist from the
+ * last pose, cut from the full-resolution camera frame. Both squares go side by side into one
+ * image (person's left hand in the left tile), so one inference covers both hands.
+ *
+ * [detect] and [close] must be called from the same single thread.
+ */
+class HandTracker(private val context: Context) {
+
+    /** Hand world landmarks (meters, MediaPipe axes) per side, null if not found. */
+    class Hands(val left: FloatArray?, val right: FloatArray?, val timestampMs: Long)
+
+    /** Where the tiles were cut from, in upright normalized frame coordinates, for the overlay. */
+    class Crop(val centerX: Float, val centerY: Float, val size: Float)
+
+    @Volatile var latest: Hands? = null
+        private set
+    @Volatile var crops: List<Crop?> = listOf(null, null)
+        private set
+    @Volatile var found = booleanArrayOf(false, false)
+        private set
+
+    val rate = RateMeter()
+
+    private var landmarker: HandLandmarker? = null
+    private var delegate = Delegate.GPU
+    private var lastTimestampMs = 0L
+    private val paint = Paint(Paint.FILTER_BITMAP_FLAG)
+    @Volatile private var failed = false
+
+    fun start() {
+        landmarker = runCatching { create(Delegate.GPU) }.getOrNull()
+            ?: runCatching { create(Delegate.CPU).also { delegate = Delegate.CPU } }.getOrNull()
+    }
+
+    /**
+     * @param source the camera frame as delivered (not rotated), [rotation] degrees from upright.
+     * @param pose the last pose's image landmarks, normalized to the upright frame.
+     */
+    fun detect(source: Bitmap, rotation: Int, pose: List<NormalizedLandmark>?) {
+        if (failed) {
+            failed = false
+            landmarker?.close()
+            delegate = Delegate.CPU
+            landmarker = runCatching { create(delegate) }.getOrNull()
+        }
+        val current = landmarker ?: return
+        if (pose == null || pose.size < 33) {
+            crops = listOf(null, null)
+            return
+        }
+
+        val toUpright = Matrix().apply { postRotate(rotation.toFloat()) }
+        val bounds = RectF(0f, 0f, source.width.toFloat(), source.height.toFloat())
+        toUpright.mapRect(bounds)
+        toUpright.postTranslate(-bounds.left, -bounds.top)
+        val width = bounds.width()
+        val height = bounds.height()
+
+        val tiles = Bitmap.createBitmap(TILE * 2, TILE, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(tiles)
+        canvas.drawColor(Color.BLACK)
+        val newCrops = SIDES.mapIndexed { slot, side ->
+            val crop = cropFor(pose, side, width, height) ?: return@mapIndexed null
+            val sizePx = crop.size * height
+            val matrix = Matrix(toUpright).apply {
+                postTranslate(-(crop.centerX * width - sizePx / 2), -(crop.centerY * height - sizePx / 2))
+                postScale(TILE / sizePx, TILE / sizePx)
+                postTranslate((slot * TILE).toFloat(), 0f)
+            }
+            canvas.save()
+            canvas.clipRect(slot * TILE, 0, (slot + 1) * TILE, TILE)
+            canvas.drawBitmap(source, matrix, paint)
+            canvas.restore()
+            crop
+        }
+        crops = newCrops
+        if (newCrops.all { it == null }) {
+            latest = Hands(null, null, SystemClock.uptimeMillis())
+            found = booleanArrayOf(false, false)
+            return
+        }
+
+        val timestampMs = maxOf(SystemClock.uptimeMillis(), lastTimestampMs + 1)
+        lastTimestampMs = timestampMs
+        current.detectAsync(BitmapImageBuilder(tiles).build(), timestampMs)
+    }
+
+    fun close() {
+        landmarker?.close()
+        landmarker = null
+    }
+
+    private fun create(delegate: Delegate): HandLandmarker {
+        val baseOptions = BaseOptions.builder()
+            .setModelAssetPath(MODEL)
+            .setDelegate(delegate)
+            .build()
+        val options = HandLandmarker.HandLandmarkerOptions.builder()
+            .setBaseOptions(baseOptions)
+            .setRunningMode(RunningMode.LIVE_STREAM)
+            .setNumHands(2)
+            // Upscaled crops are soft, so accept less certain detections than the default.
+            .setMinHandDetectionConfidence(0.3f)
+            .setMinHandPresenceConfidence(0.3f)
+            .setMinTrackingConfidence(0.3f)
+            .setResultListener { result, _ -> handleResult(result) }
+            .setErrorListener { failed = delegate == Delegate.GPU }
+            .build()
+        return HandLandmarker.createFromOptions(context, options)
+    }
+
+    private fun handleResult(result: HandLandmarkerResult) {
+        rate.tick()
+        // A hand belongs to the tile its wrist is in; the tile tells which side it is.
+        val best = arrayOfNulls<FloatArray>(2)
+        val bestScore = floatArrayOf(-1f, -1f)
+        for (i in result.landmarks().indices) {
+            val slot = if (result.landmarks()[i][0].x() < 0.5f) 0 else 1
+            val score = result.handedness().getOrNull(i)?.firstOrNull()?.score() ?: 0f
+            val world = result.worldLandmarks().getOrNull(i) ?: continue
+            if (world.size != HAND_LANDMARKS || score <= bestScore[slot]) continue
+            bestScore[slot] = score
+            best[slot] = FloatArray(HAND_LANDMARKS * 3).also { out ->
+                world.forEachIndexed { j, l ->
+                    out[j * 3] = l.x()
+                    out[j * 3 + 1] = l.y()
+                    out[j * 3 + 2] = l.z()
+                }
+            }
+        }
+        found = booleanArrayOf(best[0] != null, best[1] != null)
+        latest = Hands(best[0], best[1], SystemClock.uptimeMillis())
+    }
+
+    /** A square around the hand, sized from the hand and forearm so it fits at any distance. */
+    private fun cropFor(pose: List<NormalizedLandmark>, side: Side, width: Float, height: Float): Crop? {
+        val wrist = pose[side.wrist]
+        if (wrist.visibility().orElse(1f) < MIN_WRIST_VISIBILITY) return null
+        // Pixel coordinates, so distances are not skewed by the aspect ratio.
+        fun px(l: NormalizedLandmark) = l.x() * width
+        fun py(l: NormalizedLandmark) = l.y() * height
+        val knuckleX = (px(pose[side.index]) + px(pose[side.pinky])) / 2
+        val knuckleY = (py(pose[side.index]) + py(pose[side.pinky])) / 2
+        val hand = hypot(knuckleX - px(wrist), knuckleY - py(wrist))
+        val forearm = hypot(px(wrist) - px(pose[side.elbow]), py(wrist) - py(pose[side.elbow]))
+        val size = min(max(max(hand * 3.5f, forearm), MIN_CROP_PX), height * 0.5f)
+        val centerX = px(wrist) + (knuckleX - px(wrist)) * 0.6f
+        val centerY = py(wrist) + (knuckleY - py(wrist)) * 0.6f
+        return Crop(centerX / width, centerY / height, size / height)
+    }
+
+    private enum class Side(val elbow: Int, val wrist: Int, val pinky: Int, val index: Int) {
+        LEFT(13, 15, 17, 19),
+        RIGHT(14, 16, 18, 20),
+    }
+
+    companion object {
+        const val MODEL = "hand_landmarker.task"
+        const val HAND_LANDMARKS = 21
+        private const val TILE = 224
+        private const val MIN_CROP_PX = 48f
+        private const val MIN_WRIST_VISIBILITY = 0.3f
+        private val SIDES = listOf(Side.LEFT, Side.RIGHT)
+    }
+}

@@ -11,6 +11,13 @@ const CAPTURE_INTERVAL_MS := 5000
 
 ## Emitted once each time the player's feet leave the floor by settings.jump_threshold.
 signal jumped
+## Emitted when the player closes or opens a hand. side is the player's own "Left"/"Right".
+signal grip_changed(side: String, closed: bool)
+
+## Keep showing a lost hand's fingers this long before relaxing them.
+const HAND_HOLD_MS := 400
+## Seconds for the fingers to ease to and from the rest pose.
+const HAND_FADE_S := 0.25
 
 ## Which movements this game uses. Swap in a saved .tres to change them per game.
 @export var settings: BodyMotionSettings = BodyMotionSettings.new()
@@ -19,6 +26,12 @@ signal jumped
 var body_offset := Vector3.ZERO
 ## Where the player stands, before settings: x to their left, y off the floor, z towards the camera.
 var player_offset := Vector3.ZERO
+## How closed the player's left and right hands are: 0 open, 1 fist. Holds the last value
+## while a hand is not seen.
+var left_grip := 0.0
+var right_grip := 0.0
+## Whether the player's left/right hand is closed (with hysteresis, see settings).
+var hand_closed := [false, false]
 
 var _retargeter: PoseRetargeter
 var _recording: PoseRecording
@@ -48,6 +61,12 @@ var _using_live := false
 var _hud: Label
 var _last_live_time := -LIVE_TIMEOUT_MS
 var _next_capture_ms := 0
+# Per player hand (left, right): smoothed finger bends blended like the body points.
+var _finger_filters := [OneEuroFilter.new(4.0, 1.0), OneEuroFilter.new(4.0, 1.0)]
+var _from_fingers: Array[PackedVector3Array] = [PackedVector3Array(), PackedVector3Array()]
+var _to_fingers: Array[PackedVector3Array] = [PackedVector3Array(), PackedVector3Array()]
+var _hand_seen_ms := [-HAND_HOLD_MS, -HAND_HOLD_MS]
+var _hand_weight := [0.0, 0.0]
 
 
 func _ready() -> void:
@@ -104,6 +123,7 @@ func _process(delta: float) -> void:
 		if packet != null and packet != _shown_packet:
 			_take(packet)
 		_show_blended()
+		_show_fingers(delta)
 
 	var source := "Live" if _using_live else "Inspelning"
 	_hud.text = "%s · %d fps%s%s%s" % [
@@ -171,6 +191,54 @@ func _take(packet: PosePacket) -> void:
 	_blend_start_ms = Time.get_ticks_msec()
 	_blend_ms = clampf(dt * 1000.0, 15.0, 100.0) if dt > 0.0 else 33.0
 	_take_placement(packet, dt)
+	_take_hands(packet, dt)
+
+
+func _take_hands(packet: PosePacket, dt: float) -> void:
+	for side in 2:
+		var points: PackedVector3Array = packet.hands[side] if side < packet.hands.size() \
+			else PackedVector3Array()
+		var target := HandPose.bends(points, side == 0)
+		if target.is_empty():
+			_finger_filters[side].reset()
+			continue
+		_hand_seen_ms[side] = Time.get_ticks_msec()
+		var grip := HandPose.grip(target)
+		if side == 0:
+			left_grip = grip
+		else:
+			right_grip = grip
+		var closed: bool = hand_closed[side]
+		if grip > settings.grip_closed and not closed or grip < settings.grip_open and closed:
+			hand_closed[side] = not closed
+			grip_changed.emit("Left" if side == 0 else "Right", not closed)
+		target = _finger_filters[side].filter(target, dt)
+		_from_fingers[side] = _blended_fingers(side) if _to_fingers[side].size() == target.size() \
+			else target
+		_to_fingers[side] = target
+
+
+func _show_fingers(delta: float) -> void:
+	for side in 2:
+		var seen: bool = Time.get_ticks_msec() - _hand_seen_ms[side] < HAND_HOLD_MS
+		var target := 1.0 if seen and settings.track_fingers else 0.0
+		_hand_weight[side] = move_toward(_hand_weight[side], target, delta / HAND_FADE_S)
+		# Mirrored, the player's left hand drives the avatar's right.
+		var avatar_side := "Left" if (side == 0) != settings.mirror else "Right"
+		_retargeter.apply_fingers(avatar_side, _blended_fingers(side), _hand_weight[side])
+
+
+func _blended_fingers(side: int) -> PackedVector3Array:
+	var t := clampf((Time.get_ticks_msec() - _blend_start_ms) / _blend_ms, 0.0, 1.0)
+	var from: PackedVector3Array = _from_fingers[side]
+	var to: PackedVector3Array = _to_fingers[side]
+	if t >= 1.0 or from.size() != to.size():
+		return to
+	var out := PackedVector3Array()
+	out.resize(to.size())
+	for i in out.size():
+		out[i] = from[i].lerp(to[i], t)
+	return out
 
 
 func _take_placement(packet: PosePacket, dt: float) -> void:

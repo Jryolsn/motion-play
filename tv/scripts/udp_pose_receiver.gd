@@ -8,12 +8,15 @@ signal packet_received(packet: PosePacket)
 const DEFAULT_PORT := 5005
 const BEACON_PORT := 5006
 const BEACON_INTERVAL_MS := 1000
+## About 10 s of live packets kept for save_recent().
+const RECENT_COUNT := 300
 
 var port := DEFAULT_PORT
 var _socket: PacketPeerUDP
 var _beacon: PacketPeerUDP
 var _beacon_bytes := PackedByteArray()
 var _next_beacon_ms := 0
+var _recent: Array[PackedByteArray] = []
 
 
 func start(p_port := DEFAULT_PORT) -> Error:
@@ -52,6 +55,19 @@ func poll() -> void:
 		_next_beacon_ms = now + BEACON_INTERVAL_MS
 		_beacon.put_packet(_beacon_bytes)
 	while _socket.get_available_packet_count() > 0:
-		var packet := PosePacket.decode(_socket.get_packet())
+		var bytes := _socket.get_packet()
+		var packet := PosePacket.decode(bytes)
 		if packet != null:
+			_recent.append(bytes)
+			if _recent.size() > RECENT_COUNT:
+				_recent.pop_front()
 			packet_received.emit(packet)
+
+
+## Writes the most recent packets as a recording file (same format as res://recordings).
+func save_recent(path: String) -> void:
+	var file := FileAccess.open(path, FileAccess.WRITE)
+	if file == null:
+		return
+	for bytes in _recent:
+		file.store_buffer(bytes)

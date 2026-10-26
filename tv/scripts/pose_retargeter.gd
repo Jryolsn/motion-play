@@ -80,6 +80,23 @@ const BONE_ALIASES := {
 	"RightToes": ["J_Bip_R_ToeBase", "DEF-toe.R"],
 }
 
+## Upper limbs whose twist follows the bend of the joint below: bone, the landmarks at the
+## start, middle and end of the limb, and the way the middle joint points at rest
+## (knees forward, elbows back). Without this the twist is arbitrary and knees can fold inward.
+const POLES := [
+	["LeftUpperLeg", LEFT_HIP, LEFT_KNEE, LEFT_ANKLE, 1.0],
+	["RightUpperLeg", RIGHT_HIP, RIGHT_KNEE, RIGHT_ANKLE, 1.0],
+	["LeftUpperArm", LEFT_SHOULDER, LEFT_ELBOW, LEFT_WRIST, -1.0],
+	["RightUpperArm", RIGHT_SHOULDER, RIGHT_ELBOW, RIGHT_WRIST, -1.0],
+]
+## Bend (joint offset from the straight line, relative to upper limb length) below which the
+## landmarks cannot tell the twist, and above which they are trusted fully.
+const MIN_BEND := 0.08
+const FULL_BEND := 0.25
+const LEG_BONES := [
+	"LeftUpperLeg", "LeftLowerLeg", "LeftFoot", "RightUpperLeg", "RightLowerLeg", "RightFoot"
+]
+
 const REQUIRED_BONES := ["Hips", "LeftUpperArm", "RightUpperArm", "LeftUpperLeg", "RightUpperLeg"]
 
 var skeleton: Skeleton3D
@@ -87,6 +104,8 @@ var _bones := {}
 ## Columns: the avatar's left, up and forward in skeleton space at rest.
 var _body_rest := Basis.IDENTITY
 var _rest_foot_height := 0.0
+## Bone name -> the joint's pointing direction at rest, in that bone's local space.
+var _pole_local := {}
 
 
 func _init(p_skeleton: Skeleton3D) -> void:
@@ -103,6 +122,10 @@ func _init(p_skeleton: Skeleton3D) -> void:
 			- _rest_position("Hips")
 	)
 	_rest_foot_height = _foot_height()
+	for pole in POLES:
+		if _bones.has(pole[0]):
+			var rest := skeleton.get_bone_global_rest(_bones[pole[0]]).basis.get_rotation_quaternion()
+			_pole_local[pole[0]] = rest.inverse() * (_body_rest.z * pole[4])
 
 
 static func find_bone(p_skeleton: Skeleton3D, bone_name: String) -> int:
@@ -170,11 +193,22 @@ func apply(landmarks: PackedVector3Array, visibility: PackedFloat32Array) -> voi
 	for i in landmarks.size():
 		lm[i] = _body_rest * landmarks[i]
 
+	# Without shoulders there is nothing to anchor the body to: keep the last pose.
+	if not _visible(visibility, [LEFT_SHOULDER, RIGHT_SHOULDER]):
+		return
 	var hips_mid := (lm[LEFT_HIP] + lm[RIGHT_HIP]) * 0.5
 	var shoulders_mid := (lm[LEFT_SHOULDER] + lm[RIGHT_SHOULDER]) * 0.5
 	var torso_up := shoulders_mid - hips_mid
+	# Hips out of view, or a torso tipped past ~60 degrees (bad landmarks while walking into
+	# the frame): stand the body upright instead of tipping the avatar over.
+	var hips_ok := _visible(visibility, [LEFT_HIP, RIGHT_HIP]) \
+		and torso_up.normalized().dot(_body_rest.y) > 0.5
+	if not hips_ok:
+		torso_up = _body_rest.y
 	var rest_inverse := _body_rest.inverse()
-	var hips_turn := Quaternion(_frame(lm[LEFT_HIP] - lm[RIGHT_HIP], torso_up) * rest_inverse)
+	var hips_turn := Quaternion.IDENTITY
+	if hips_ok:
+		hips_turn = Quaternion(_frame(lm[LEFT_HIP] - lm[RIGHT_HIP], torso_up) * rest_inverse)
 	var chest_turn := Quaternion(
 		_frame(lm[LEFT_SHOULDER] - lm[RIGHT_SHOULDER], torso_up) * rest_inverse
 	)
@@ -191,9 +225,21 @@ func apply(landmarks: PackedVector3Array, visibility: PackedFloat32Array) -> voi
 	_turn("Neck", chest_turn.slerp(head_turn, 0.5))
 	_turn("Head", head_turn)
 
+	# Legs out of view: stand straight rather than keep a stale or guessed pose.
+	for side in [[LEFT_HIP, LEFT_KNEE, LEFT_ANKLE], [RIGHT_HIP, RIGHT_KNEE, RIGHT_ANKLE]]:
+		if not _visible(visibility, side):
+			for bone_name in LEG_BONES.slice(0, 3) if side[0] == LEFT_HIP else LEG_BONES.slice(3):
+				_rest_rotation(bone_name)
+
 	for limb in LIMBS:
 		if _visible(visibility, limb[2]) and _visible(visibility, limb[3]):
 			_aim(limb[0], limb[1], _average(lm, limb[2]), _average(lm, limb[3]))
+			for pole in POLES:
+				if pole[0] == limb[0] and _visible(visibility, pole.slice(1, 4)):
+					var turn := hips_turn if pole[4] > 0.0 else chest_turn
+					_twist_to_pole(
+						pole[0], lm[pole[1]], lm[pole[2]], lm[pole[3]], turn * _body_rest.z * pole[4]
+					)
 
 	for side in [
 		["Left", LEFT_WRIST, LEFT_INDEX, LEFT_PINKY], ["Right", RIGHT_WRIST, RIGHT_INDEX, RIGHT_PINKY]
@@ -227,6 +273,60 @@ func _aim(bone_name: String, child_name: String, from: Vector3, to: Vector3) -> 
 	var at_rest := parent * skeleton.get_bone_rest(idx).basis.get_rotation_quaternion()
 	var swing := Quaternion((at_rest * axis_local).normalized(), target)
 	skeleton.set_bone_pose_rotation(idx, (parent.inverse() * swing * at_rest).normalized())
+
+
+## Turns an upper limb around its own axis so the joint below bends the way the landmarks do.
+## Nearly straight limbs fall back to `fallback` (knees forward, elbows back), since noise
+## would otherwise spin them.
+func _twist_to_pole(
+	bone_name: String, start: Vector3, middle: Vector3, end: Vector3, fallback: Vector3
+) -> void:
+	var idx: int = _bones.get(bone_name, -1)
+	if idx < 0 or not _pole_local.has(bone_name):
+		return
+	var axis := (middle - start).normalized()
+	var bend := middle - (start + end) * 0.5
+	bend -= axis * bend.dot(axis)
+	var weight := bend_weight(start, middle, end)
+	var target := fallback - axis * fallback.dot(axis)
+	target = target.normalized() * (1.0 - weight)
+	if weight > 0.0:
+		target += bend.normalized() * weight
+	if target.is_zero_approx():
+		return
+	var parent := _parent_rotation(idx)
+	var rotation := parent * skeleton.get_bone_pose_rotation(idx)
+	var current: Vector3 = rotation * _pole_local[bone_name]
+	current -= axis * current.dot(axis)
+	if current.is_zero_approx():
+		return
+	var twist := Quaternion(axis, current.signed_angle_to(target.normalized(), axis))
+	skeleton.set_bone_pose_rotation(idx, (parent.inverse() * twist * rotation).normalized())
+
+
+## How much to trust the landmark bend for the twist: 0 when straight, 1 when clearly bent.
+static func bend_weight(start: Vector3, middle: Vector3, end: Vector3) -> float:
+	var length := (middle - start).length()
+	if length <= 0.0:
+		return 0.0
+	var axis := (middle - start) / length
+	var bend := middle - (start + end) * 0.5
+	bend -= axis * bend.dot(axis)
+	return clampf((bend.length() / length - MIN_BEND) / (FULL_BEND - MIN_BEND), 0.0, 1.0)
+
+
+## The joint's current pointing direction (knee forward, elbow back) in skeleton space.
+func pole_direction(bone_name: String) -> Vector3:
+	var idx: int = _bones.get(bone_name, -1)
+	if idx < 0 or not _pole_local.has(bone_name):
+		return Vector3.ZERO
+	return _global_pose(idx).basis.get_rotation_quaternion() * _pole_local[bone_name]
+
+
+func _rest_rotation(bone_name: String) -> void:
+	var idx: int = _bones.get(bone_name, -1)
+	if idx >= 0:
+		skeleton.set_bone_pose_rotation(idx, skeleton.get_bone_rest(idx).basis.get_rotation_quaternion())
 
 
 ## Turns the hand around its aim axis so the knuckle line (pinky to index) matches the landmarks.

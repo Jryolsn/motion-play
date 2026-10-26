@@ -14,6 +14,9 @@ Last updated: 2026-10-26
 - Pose packet format and discovery beacon (`docs/pose-protocol.md`).
 - TV avatar playback from a recording, with headless tests.
 - Phone to TV live transport, tested end to end on the real devices.
+- Quaternius mannequin avatar with knee/elbow twist from the landmark bend.
+- Lite pose model is the default: on device the full model's 3D landmarks made the avatar's legs and joints look broken (A/B tested 2026-10-26).
+- TV saves the last ~10 s of live data to `user://live.mpose` for debugging (`adb exec-out run-as com.motionplay.tv cat files/live.mpose`).
 
 ## Next
 

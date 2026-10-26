@@ -16,7 +16,7 @@ The first prototype draws the detected skeleton over the camera preview and show
 - **Send**: rate at which poses would be sent to the TV (fixed at 30 Hz, no transport yet)
 - **Model**: active model (`full` or `lite`) and delegate (`GPU` or `CPU`)
 
-It starts with the full model on GPU, falls back to CPU if the GPU fails, and switches to the lite model when the phone cannot keep up.
+It uses the lite model on GPU (on device its 3D landmarks drive the avatar better than the full model's) and falls back to CPU if the GPU fails.
 
 ### Build and install
 

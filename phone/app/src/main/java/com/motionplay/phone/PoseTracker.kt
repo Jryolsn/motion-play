@@ -11,7 +11,7 @@ import com.google.mediapipe.tasks.vision.poselandmarker.PoseLandmarker
 import com.google.mediapipe.tasks.vision.poselandmarker.PoseLandmarkerResult
 
 /**
- * Wraps MediaPipe Pose Landmarker and adapts to the device: starts with the full model on GPU,
+ * Wraps MediaPipe Pose Landmarker and adapts to the device: starts with the given model on GPU,
  * falls back to CPU if the GPU delegate fails and to the lite model if inference is too slow.
  *
  * [start], [detect] and [close] must be called from the same single thread.
@@ -19,6 +19,7 @@ import com.google.mediapipe.tasks.vision.poselandmarker.PoseLandmarkerResult
 class PoseTracker(
     private val context: Context,
     private val listener: Listener,
+    startModel: Model = Model.LITE,
 ) {
     enum class Model(val assetName: String) {
         LITE("pose_landmarker_lite.task"),
@@ -32,7 +33,8 @@ class PoseTracker(
     }
 
     private var landmarker: PoseLandmarker? = null
-    private var model = Model.FULL
+    private var model = startModel
+    private var slowSince = 0L
     private var delegate = Delegate.GPU
     private var configStartedAt = 0L
     private var lastTimestampMs = 0L
@@ -83,6 +85,7 @@ class PoseTracker(
             return
         }
         configStartedAt = SystemClock.uptimeMillis()
+        slowSince = 0L
         inputRate.reset()
         inferenceRate.reset()
         listener.onConfigChanged(model, delegate)
@@ -115,7 +118,13 @@ class PoseTracker(
         val warmedUp = now - configStartedAt > WARMUP_MS
         val inferenceFps = inferenceRate.perSecond(now)
         val droppingFrames = inferenceFps < inputRate.perSecond(now) * 0.8f
-        if (model == Model.FULL && warmedUp && droppingFrames && inferenceFps < MIN_FULL_MODEL_FPS) {
+        // Require it to last, so a hiccup (GPU warm-up, app resume) doesn't switch to lite for good.
+        val slow = model == Model.FULL && warmedUp && droppingFrames && inferenceFps < MIN_FULL_MODEL_FPS
+        if (!slow) {
+            slowSince = 0L
+        } else if (slowSince == 0L) {
+            slowSince = now
+        } else if (now - slowSince > SLOW_FOR_MS) {
             pendingModel = Model.LITE
         }
     }
@@ -131,5 +140,6 @@ class PoseTracker(
     private companion object {
         const val WARMUP_MS = 3_000L
         const val MIN_FULL_MODEL_FPS = 18f
+        const val SLOW_FOR_MS = 3_000L
     }
 }

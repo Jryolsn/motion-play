@@ -1,21 +1,22 @@
 # Status
 
-Last updated: 2026-10-25
+Last updated: 2026-10-26
 
 ## Current state
 
-- Phone app: draws the detected skeleton over the camera preview and shows camera/pose/send rates. Poses are sampled at 30 Hz but not sent anywhere yet.
-- TV app: plays a recorded pose (`tv/recordings/sample.mpose`) on a VRM avatar with its own retargeter and One Euro filter. Not yet tested on the target device (Chromecast with Google TV).
+- Phone app: tracks the pose and sends packets at 30 Hz over UDP (`docs/pose-protocol.md`). Finds the TV from its broadcast beacon, remembers its IP, and can connect manually by IP.
+- TV app: receives live poses on port 5005 and broadcasts a discovery beacon on port 5006. Falls back to the recorded pose (`tv/recordings/sample.mpose`) when no live data has arrived for 2 s. Mirrors the avatar by default.
 
 ## Done
 
 - Phone pose tracking prototype with GPU/CPU fallback and full/lite model switching.
 - CI builds and releases for both apps, installable via Obtainium.
-- Pose packet format (`docs/pose-protocol.md`).
+- Pose packet format and discovery beacon (`docs/pose-protocol.md`).
 - TV avatar playback from a recording, with headless tests.
+- Phone to TV live transport, tested end to end on the real devices.
 
 ## Next
 
-1. Phone sends pose packets over UDP to the TV.
-2. TV listens for packets and pairs with the phone (mDNS or QR code).
-3. Test performance and launcher visibility on the TV device.
+1. Test that discovery works without entering the IP (broadcast beacon).
+2. Performance tuning and launcher visibility on the TV device.
+3. QR pairing as a fallback if broadcasts are blocked on some networks.

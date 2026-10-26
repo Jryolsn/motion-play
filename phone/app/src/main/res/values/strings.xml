@@ -4,5 +4,11 @@
     <string name="switch_camera">Switch camera</string>
     <string name="camera_permission_denied">Camera permission is required to track your movements.</string>
     <string name="camera_unavailable">Could not open the camera.</string>
-    <string name="stats">Camera  %1$.0f fps\nPose    %2$.0f fps (%3$d ms)\nSend    %4$.0f Hz\nModel   %5$s</string>
+    <string name="connect_manually">Connect to TV</string>
+    <string name="connect">Connect</string>
+    <string name="tv_address_hint">TV IP address, e.g. 192.168.1.20</string>
+    <string name="tv_searching">Looking for the TV…</string>
+    <string name="tv_connected">Sending to %1$s</string>
+    <string name="tv_invalid_address">Not an IP address: %1$s</string>
+    <string name="stats">Camera  %1$.0f fps\nPose    %2$.0f fps (%3$d ms)\nSend    %4$.0f Hz\nModel   %5$s\n%6$s</string>
 </resources>

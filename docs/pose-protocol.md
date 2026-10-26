@@ -1,6 +1,6 @@
 # Pose protocol
 
-The phone sends one UDP datagram per pose. Recordings (`tv/recordings/*.mpose`) are the same packets back to back.
+The phone sends one UDP datagram per pose to the TV on port 5005. Recordings (`tv/recordings/*.mpose`) are the same packets back to back.
 
 All numbers are little-endian.
 
@@ -17,3 +17,15 @@ All numbers are little-endian.
 Landmarks are MediaPipe **world** landmarks in the MediaPipe order: meters, origin between the hips, `y` down, smaller `z` closer to the camera. Indices are listed in the [MediaPipe pose guide](https://ai.google.dev/edge/mediapipe/solutions/vision/pose_landmarker).
 
 A 33-landmark packet is 544 bytes.
+
+## Discovery beacon
+
+The TV broadcasts a 7-byte datagram to `255.255.255.255:5006` once per second. The phone listens on that port and sends poses to the sender's address and the port in the beacon.
+
+| Offset | Size | Field |
+|---|---|---|
+| 0 | 4 | Magic `MPTV` (ASCII) |
+| 4 | 1 | Version, `1` |
+| 5 | 2 | Pose port (u16) |
+
+If broadcasts are blocked on the network, the phone can connect by IP instead.

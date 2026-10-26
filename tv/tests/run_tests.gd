@@ -1,6 +1,8 @@
 extends SceneTree
 ## Headless checks run in CI: godot --headless --path tv --script res://tests/run_tests.gd
 
+const Main := preload("res://scripts/main.gd")
+
 var _failures := 0
 
 
@@ -42,13 +44,13 @@ func _test_filter_holds_still_input() -> void:
 
 
 func _test_retargeting() -> void:
-	var scene := load("res://avatars/avatar.vrm") as PackedScene
+	var scene := load(Main.AVATAR_PATH) as PackedScene
 	_check(scene != null, "avatar imports as a scene")
 	if scene == null:
 		return
 	var avatar := scene.instantiate()
 	root.add_child(avatar)
-	var skeleton := preload("res://scripts/main.gd").find_skeleton(avatar)
+	var skeleton := Main.find_skeleton(avatar)
 	_check(skeleton != null, "avatar has a skeleton")
 	if skeleton == null:
 		return
@@ -102,8 +104,7 @@ func _check_aim(
 
 
 func _bone(skeleton: Skeleton3D, bone_name: String) -> int:
-	var idx := skeleton.find_bone(bone_name)
-	return idx if idx >= 0 else skeleton.find_bone(PoseRetargeter.BONE_ALIASES[bone_name])
+	return PoseRetargeter.find_bone(skeleton, bone_name)
 
 
 ## The skeleton's cached global poses are not refreshed in this headless run.

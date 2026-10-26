@@ -50,34 +50,34 @@ const LIMBS := [
 	["RightFoot", "RightToes", [RIGHT_ANKLE], [RIGHT_FOOT_INDEX]],
 ]
 
-## Godot humanoid profile names (used by godot-vrm) and the VRoid names as a fallback.
+## Godot humanoid profile names, then VRoid and Rigify (Quaternius) names as fallbacks.
 const BONE_ALIASES := {
-	"Hips": "J_Bip_C_Hips",
-	"Spine": "J_Bip_C_Spine",
-	"Chest": "J_Bip_C_Chest",
-	"UpperChest": "J_Bip_C_UpperChest",
-	"Neck": "J_Bip_C_Neck",
-	"Head": "J_Bip_C_Head",
-	"LeftUpperArm": "J_Bip_L_UpperArm",
-	"LeftLowerArm": "J_Bip_L_LowerArm",
-	"LeftHand": "J_Bip_L_Hand",
-	"LeftMiddleProximal": "J_Bip_L_Middle1",
-	"LeftIndexProximal": "J_Bip_L_Index1",
-	"LeftLittleProximal": "J_Bip_L_Little1",
-	"RightUpperArm": "J_Bip_R_UpperArm",
-	"RightLowerArm": "J_Bip_R_LowerArm",
-	"RightHand": "J_Bip_R_Hand",
-	"RightMiddleProximal": "J_Bip_R_Middle1",
-	"RightIndexProximal": "J_Bip_R_Index1",
-	"RightLittleProximal": "J_Bip_R_Little1",
-	"LeftUpperLeg": "J_Bip_L_UpperLeg",
-	"LeftLowerLeg": "J_Bip_L_LowerLeg",
-	"LeftFoot": "J_Bip_L_Foot",
-	"LeftToes": "J_Bip_L_ToeBase",
-	"RightUpperLeg": "J_Bip_R_UpperLeg",
-	"RightLowerLeg": "J_Bip_R_LowerLeg",
-	"RightFoot": "J_Bip_R_Foot",
-	"RightToes": "J_Bip_R_ToeBase",
+	"Hips": ["J_Bip_C_Hips", "DEF-hips"],
+	"Spine": ["J_Bip_C_Spine", "DEF-spine.001"],
+	"Chest": ["J_Bip_C_Chest", "DEF-spine.002"],
+	"UpperChest": ["J_Bip_C_UpperChest", "DEF-spine.003"],
+	"Neck": ["J_Bip_C_Neck", "DEF-neck"],
+	"Head": ["J_Bip_C_Head", "DEF-head"],
+	"LeftUpperArm": ["J_Bip_L_UpperArm", "DEF-upper_arm.L"],
+	"LeftLowerArm": ["J_Bip_L_LowerArm", "DEF-forearm.L"],
+	"LeftHand": ["J_Bip_L_Hand", "DEF-hand.L"],
+	"LeftMiddleProximal": ["J_Bip_L_Middle1", "DEF-f_middle.01.L"],
+	"LeftIndexProximal": ["J_Bip_L_Index1", "DEF-f_index.01.L"],
+	"LeftLittleProximal": ["J_Bip_L_Little1", "DEF-f_pinky.01.L"],
+	"RightUpperArm": ["J_Bip_R_UpperArm", "DEF-upper_arm.R"],
+	"RightLowerArm": ["J_Bip_R_LowerArm", "DEF-forearm.R"],
+	"RightHand": ["J_Bip_R_Hand", "DEF-hand.R"],
+	"RightMiddleProximal": ["J_Bip_R_Middle1", "DEF-f_middle.01.R"],
+	"RightIndexProximal": ["J_Bip_R_Index1", "DEF-f_index.01.R"],
+	"RightLittleProximal": ["J_Bip_R_Little1", "DEF-f_pinky.01.R"],
+	"LeftUpperLeg": ["J_Bip_L_UpperLeg", "DEF-thigh.L"],
+	"LeftLowerLeg": ["J_Bip_L_LowerLeg", "DEF-shin.L"],
+	"LeftFoot": ["J_Bip_L_Foot", "DEF-foot.L"],
+	"LeftToes": ["J_Bip_L_ToeBase", "DEF-toe.L"],
+	"RightUpperLeg": ["J_Bip_R_UpperLeg", "DEF-thigh.R"],
+	"RightLowerLeg": ["J_Bip_R_LowerLeg", "DEF-shin.R"],
+	"RightFoot": ["J_Bip_R_Foot", "DEF-foot.R"],
+	"RightToes": ["J_Bip_R_ToeBase", "DEF-toe.R"],
 }
 
 const REQUIRED_BONES := ["Hips", "LeftUpperArm", "RightUpperArm", "LeftUpperLeg", "RightUpperLeg"]
@@ -92,9 +92,7 @@ var _rest_foot_height := 0.0
 func _init(p_skeleton: Skeleton3D) -> void:
 	skeleton = p_skeleton
 	for bone_name in BONE_ALIASES:
-		var idx := skeleton.find_bone(bone_name)
-		if idx < 0:
-			idx = skeleton.find_bone(BONE_ALIASES[bone_name])
+		var idx := find_bone(skeleton, bone_name)
 		if idx >= 0:
 			_bones[bone_name] = idx
 	if not is_valid():
@@ -105,6 +103,15 @@ func _init(p_skeleton: Skeleton3D) -> void:
 			- _rest_position("Hips")
 	)
 	_rest_foot_height = _foot_height()
+
+
+static func find_bone(p_skeleton: Skeleton3D, bone_name: String) -> int:
+	var idx := p_skeleton.find_bone(bone_name)
+	for alias in BONE_ALIASES.get(bone_name, []):
+		if idx >= 0:
+			break
+		idx = p_skeleton.find_bone(alias)
+	return idx
 
 
 func is_valid() -> bool:

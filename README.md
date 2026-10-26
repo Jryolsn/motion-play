@@ -5,7 +5,7 @@ Control a character on Android TV with your body. A phone camera tracks your pos
 | Folder | What | Stack |
 |---|---|---|
 | `phone/` | Pose tracking app | Kotlin, CameraX, MediaPipe Pose Landmarker |
-| `tv/` | Avatar app for Android TV | Godot 4, godot-vrm |
+| `tv/` | Avatar app for Android TV | Godot 4 |
 
 ## Phone app
 
@@ -45,11 +45,11 @@ All builds share the debug key in `phone/app/debug.keystore`, so a new build ins
 
 ## TV app
 
-A Godot 4 project that shows a VRM avatar and moves it from poses. For now it plays a built-in synthetic recording (`tv/recordings/sample.mpose`, made by `tv/tools/make_sample_recording.py`); live poses from the phone come next. The packet format is in [docs/pose-protocol.md](docs/pose-protocol.md).
+A Godot 4 project that shows a 3D avatar and moves it from poses. For now it plays a built-in synthetic recording (`tv/recordings/sample.mpose`, made by `tv/tools/make_sample_recording.py`); live poses from the phone come next. The packet format is in [docs/pose-protocol.md](docs/pose-protocol.md).
 
 - `scripts/pose_retargeter.gd` turns landmarks into bone rotations: torso and head get a full orientation, arms and legs are aimed at the next joint.
 - `scripts/one_euro_filter.gd` smooths jitter without adding much lag.
-- The avatar is the VRoid sample avatar (CC0), the importer is [godot-vrm](https://github.com/V-Sekai/godot-vrm) (MIT). Neither is stored in git: run `tv/tools/fetch_assets.sh` before opening the project in Godot 4.7.
+- The avatar is the mannequin from Quaternius' Universal Animation Library (CC0). It is not stored in git: run `tv/tools/fetch_assets.sh` before opening the project in Godot 4.7. The retargeter also maps VRoid (VRM) bone names.
 
 Every push that touches `tv/` builds and tests the app in GitHub Actions and publishes `motion-play-tv.apk` as release `tv-v0.1.<run>`, the same way as the phone app.
 

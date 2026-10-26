@@ -70,6 +70,7 @@ func _test_retargeting() -> void:
 		retargeter.apply(p.landmarks, p.visibility)
 		for limb in PoseRetargeter.LIMBS:
 			_check_aim(skeleton, retargeter, p.landmarks, limb, frame)
+		_check_knuckles(skeleton, retargeter, p.landmarks, frame)
 	avatar.free()
 
 
@@ -113,3 +114,26 @@ func _global_position(skeleton: Skeleton3D, bone: int) -> Vector3:
 		pose = skeleton.get_bone_pose(parent) * pose
 		parent = skeleton.get_bone_parent(parent)
 	return pose.origin
+
+
+## After the hand twist, the index-to-little knuckle line should follow the landmarks.
+func _check_knuckles(
+	skeleton: Skeleton3D, retargeter: PoseRetargeter, lm: PackedVector3Array, frame: int
+) -> void:
+	var index := _bone(skeleton, "LeftIndexProximal")
+	var little := _bone(skeleton, "LeftLittleProximal")
+	var hand := _bone(skeleton, "LeftHand")
+	var middle := _bone(skeleton, "LeftMiddleProximal")
+	if index < 0 or little < 0 or hand < 0 or middle < 0:
+		return
+	var rest := Basis(
+		retargeter.rest_left(), retargeter.rest_forward().cross(retargeter.rest_left()),
+		retargeter.rest_forward()
+	)
+	var axis := (_global_position(skeleton, middle) - _global_position(skeleton, hand)).normalized()
+	var target := rest * (lm[PoseRetargeter.LEFT_INDEX] - lm[PoseRetargeter.LEFT_PINKY])
+	var actual := _global_position(skeleton, index) - _global_position(skeleton, little)
+	target = (target - axis * target.dot(axis)).normalized()
+	actual = (actual - axis * actual.dot(axis)).normalized()
+	var dot := actual.dot(target)
+	_check(dot > 0.99, "frame %d: left knuckles follow (dot %.3f)" % [frame, dot])

@@ -62,10 +62,14 @@ const BONE_ALIASES := {
 	"LeftLowerArm": "J_Bip_L_LowerArm",
 	"LeftHand": "J_Bip_L_Hand",
 	"LeftMiddleProximal": "J_Bip_L_Middle1",
+	"LeftIndexProximal": "J_Bip_L_Index1",
+	"LeftLittleProximal": "J_Bip_L_Little1",
 	"RightUpperArm": "J_Bip_R_UpperArm",
 	"RightLowerArm": "J_Bip_R_LowerArm",
 	"RightHand": "J_Bip_R_Hand",
 	"RightMiddleProximal": "J_Bip_R_Middle1",
+	"RightIndexProximal": "J_Bip_R_Index1",
+	"RightLittleProximal": "J_Bip_R_Little1",
 	"LeftUpperLeg": "J_Bip_L_UpperLeg",
 	"LeftLowerLeg": "J_Bip_L_LowerLeg",
 	"LeftFoot": "J_Bip_L_Foot",
@@ -184,6 +188,12 @@ func apply(landmarks: PackedVector3Array, visibility: PackedFloat32Array) -> voi
 		if _visible(visibility, limb[2]) and _visible(visibility, limb[3]):
 			_aim(limb[0], limb[1], _average(lm, limb[2]), _average(lm, limb[3]))
 
+	for side in [
+		["Left", LEFT_WRIST, LEFT_INDEX, LEFT_PINKY], ["Right", RIGHT_WRIST, RIGHT_INDEX, RIGHT_PINKY]
+	]:
+		if _visible(visibility, side.slice(1)):
+			_twist_hand(side[0], lm[side[2]] - lm[side[3]])
+
 	_ground_feet()
 
 
@@ -210,6 +220,27 @@ func _aim(bone_name: String, child_name: String, from: Vector3, to: Vector3) -> 
 	var at_rest := parent * skeleton.get_bone_rest(idx).basis.get_rotation_quaternion()
 	var swing := Quaternion((at_rest * axis_local).normalized(), target)
 	skeleton.set_bone_pose_rotation(idx, (parent.inverse() * swing * at_rest).normalized())
+
+
+## Turns the hand around its aim axis so the knuckle line (pinky to index) matches the landmarks.
+func _twist_hand(side: String, target_knuckles: Vector3) -> void:
+	var hand: int = _bones.get(side + "Hand", -1)
+	var middle: int = _bones.get(side + "MiddleProximal", -1)
+	var index: int = _bones.get(side + "IndexProximal", -1)
+	var little: int = _bones.get(side + "LittleProximal", -1)
+	if hand < 0 or middle < 0 or index < 0 or little < 0:
+		return
+	var origin := _global_pose(hand).origin
+	var axis := (_global_pose(middle).origin - origin).normalized()
+	var current := _global_pose(index).origin - _global_pose(little).origin
+	current = (current - axis * current.dot(axis)).normalized()
+	var target := (target_knuckles - axis * target_knuckles.dot(axis)).normalized()
+	if current.is_zero_approx() or target.is_zero_approx():
+		return
+	var twist := Quaternion(axis, current.signed_angle_to(target, axis))
+	var parent := _parent_rotation(hand)
+	var hand_rotation := parent * skeleton.get_bone_pose_rotation(hand)
+	skeleton.set_bone_pose_rotation(hand, (parent.inverse() * twist * hand_rotation).normalized())
 
 
 ## Moves the hips up or down so the lower foot stays at its rest height (squats, jumps later).

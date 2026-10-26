@@ -6,6 +6,7 @@ config_version=5
 
 config/name="Motion Play TV"
 run/main_scene="res://main.tscn"
+config/icon="res://icons/icon_512.png"
 config/features=PackedStringArray("4.7", "GL Compatibility")
 
 [display]

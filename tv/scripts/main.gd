@@ -15,6 +15,9 @@ signal jumped
 ## Which movements this game uses. Swap in a saved .tres to change them per game.
 @export var settings: BodyMotionSettings = BodyMotionSettings.new()
 
+## Show big hints on how to step into the camera's view.
+@export var show_frame_guide := true
+
 ## Where the avatar stands relative to the stage center (after settings), in meters.
 var body_offset := Vector3.ZERO
 ## Where the player stands, before settings: x to their left, y off the floor, z towards the camera.
@@ -26,6 +29,8 @@ var _receiver: UdpPoseReceiver
 var _filter := OneEuroFilter.new()
 var _placement := BodyPlacement.new()
 var _offset_filter := OneEuroFilter.new()
+var _guide := FrameGuide.new()
+var _guide_label: Label
 var _from_offset := Vector3.ZERO
 var _to_offset := Vector3.ZERO
 var _in_jump := false
@@ -93,6 +98,7 @@ func _process(delta: float) -> void:
 		_using_live = live
 		_status = "Live från telefon" if live else "Ingen live-data, visar inspelning"
 		_filter.reset()
+		_guide.reset()
 		recenter()
 
 	if _retargeter != null and _retargeter.is_valid():
@@ -105,6 +111,7 @@ func _process(delta: float) -> void:
 			_take(packet)
 		_show_blended()
 
+	_show_guide()
 	var source := "Live" if _using_live else "Inspelning"
 	_hud.text = "%s · %d fps%s%s%s" % [
 		source, Engine.get_frames_per_second(), _packet_stats(), _placement_stats(),
@@ -119,6 +126,14 @@ func recenter() -> void:
 	_from_offset = Vector3.ZERO
 	_to_offset = Vector3.ZERO
 	_in_jump = false
+
+
+func _show_guide() -> void:
+	var text := ""
+	if show_frame_guide:
+		text = _guide.message() if _using_live else "Starta Motion Play på mobilen för att spela"
+	_guide_label.text = text
+	_guide_label.get_parent().visible = text != ""
 
 
 func _placement_stats() -> String:
@@ -171,6 +186,8 @@ func _take(packet: PosePacket) -> void:
 	_blend_start_ms = Time.get_ticks_msec()
 	_blend_ms = clampf(dt * 1000.0, 15.0, 100.0) if dt > 0.0 else 33.0
 	_take_placement(packet, dt)
+	if _using_live:
+		_guide.update(packet, dt)
 
 
 func _take_placement(packet: PosePacket, dt: float) -> void:
@@ -244,6 +261,7 @@ func _build_stage() -> void:
 	_hud.position = Vector2(48, 32)
 	_hud.add_theme_font_size_override("font_size", 28)
 	layer.add_child(_hud)
+	layer.add_child(_build_guide_panel())
 	add_child(layer)
 
 
@@ -255,3 +273,25 @@ static func find_skeleton(node: Node) -> Skeleton3D:
 		if found != null:
 			return found
 	return null
+
+
+func _build_guide_panel() -> Control:
+	var panel := PanelContainer.new()
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color(0, 0, 0, 0.6)
+	style.set_corner_radius_all(16)
+	style.set_content_margin_all(24)
+	panel.add_theme_stylebox_override("panel", style)
+	panel.anchor_left = 0.5
+	panel.anchor_right = 0.5
+	panel.anchor_top = 1.0
+	panel.anchor_bottom = 1.0
+	panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	panel.offset_bottom = -64
+	_guide_label = Label.new()
+	_guide_label.add_theme_font_size_override("font_size", 48)
+	_guide_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	panel.add_child(_guide_label)
+	panel.visible = false
+	return panel

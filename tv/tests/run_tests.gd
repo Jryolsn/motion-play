@@ -2,6 +2,7 @@ extends SceneTree
 ## Headless checks run in CI: godot --headless --path tv --script res://tests/run_tests.gd
 
 const Main := preload("res://scripts/main.gd")
+const FrameGuideTests := preload("res://tests/frame_guide_tests.gd")
 
 var _failures := 0
 
@@ -11,6 +12,7 @@ func _initialize() -> void:
 	_test_filter_holds_still_input()
 	_test_retargeting()
 	_test_placement()
+	FrameGuideTests.run(_check)
 	_test_settings()
 	_test_facing_camera()
 	print("Tests done, %d failure(s)" % _failures)

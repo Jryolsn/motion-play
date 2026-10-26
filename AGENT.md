@@ -9,7 +9,7 @@ Motion Play: control a character on Android TV with your body. A phone camera tr
 | Path | What | Stack |
 |---|---|---|
 | `phone/` | Pose tracking app | Kotlin, CameraX, MediaPipe Pose Landmarker |
-| `tv/` | Avatar app for Android TV | Godot 4.7, godot-vrm, GDScript |
+| `tv/` | Avatar app for Android TV | Godot 4.7, GDScript |
 | `docs/` | Specs (`pose-protocol.md` is the packet format shared by UDP and recordings) and status | Markdown |
 
 ## Build and test

@@ -1,7 +1,7 @@
 extends Node3D
 ## Shows the avatar and drives it from a live UDP pose stream or a recorded file.
 
-const AVATAR_PATH := "res://avatars/avatar.vrm"
+const AVATAR_PATH := "res://avatars/avatar.glb"
 const RECORDING_PATH := "res://recordings/sample.mpose"
 ## Fall back to the recording when no live packet has arrived for this long.
 const LIVE_TIMEOUT_MS := 2000

@@ -58,11 +58,8 @@ jobs:
           echo ~/godot >> "$GITHUB_PATH"
 
       - run: tools/fetch_assets.sh
-      # The first import can fail while the VRM plugin's classes are not registered yet.
       - name: Import assets
-        run: |
-          godot --headless --path . --import || true
-          godot --headless --path . --import
+        run: godot --headless --path . --import
       - name: Test
         run: godot --headless --path . --script res://tests/run_tests.gd
 

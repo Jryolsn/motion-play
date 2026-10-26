@@ -55,6 +55,8 @@ Built without any device testing; everything below has only passed CI. All merge
 | #20 | Smoke test of all games | CI only. |
 | #22 | Arm feedback in Härma posen | Arm segments you don't match yet turn red on the stick figure. |
 | #24 | "Spelet väntar på dig" | During a game, step out of view: the hint gets a second line and the timer stops. |
+| #26 | Phone waits for the TV | The phone says "Looking for the TV…" until the TV app connects, and only then "Ready to play". |
+| #27 | Game instructions | Switching to a game shows a short how-to-play text under the name for ~4 s. |
 
 ## Next
 

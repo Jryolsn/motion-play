@@ -32,6 +32,8 @@ var left_grip := 0.0
 var right_grip := 0.0
 ## Whether the player's left/right hand is closed (with hysteresis, see settings).
 var hand_closed := [false, false]
+## How the player should move so the phone sees the whole body (FramingGuide.Hint).
+var framing_hint := FramingGuide.Hint.NO_BODY
 
 var _retargeter: PoseRetargeter
 var _recording: PoseRecording
@@ -59,6 +61,8 @@ var _packet_times: Array[int] = []
 var _status := ""
 var _using_live := false
 var _hud: Label
+var _framing := FramingGuide.new()
+var _framing_label: Label
 var _last_live_time := -LIVE_TIMEOUT_MS
 var _next_capture_ms := 0
 # Per player hand (left, right): smoothed finger bends blended like the body points.
@@ -124,6 +128,9 @@ func _process(delta: float) -> void:
 			_take(packet)
 		_show_blended()
 		_show_fingers(delta)
+
+	framing_hint = _framing.hint if _using_live else FramingGuide.Hint.NONE
+	_framing_label.text = _framing.text() if _using_live and settings.show_framing_hints else ""
 
 	var source := "Live" if _using_live else "Inspelning"
 	_hud.text = "%s · %d fps%s%s%s" % [
@@ -192,6 +199,8 @@ func _take(packet: PosePacket) -> void:
 	_blend_ms = clampf(dt * 1000.0, 15.0, 100.0) if dt > 0.0 else 33.0
 	_take_placement(packet, dt)
 	_take_hands(packet, dt)
+	if _using_live:
+		_framing.update(packet, dt)
 
 
 func _take_hands(packet: PosePacket, dt: float) -> void:
@@ -312,6 +321,16 @@ func _build_stage() -> void:
 	_hud.position = Vector2(48, 32)
 	_hud.add_theme_font_size_override("font_size", 28)
 	layer.add_child(_hud)
+	_framing_label = Label.new()
+	_framing_label.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
+	_framing_label.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_framing_label.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	_framing_label.offset_bottom = -64
+	_framing_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_framing_label.add_theme_font_size_override("font_size", 56)
+	_framing_label.add_theme_constant_override("outline_size", 12)
+	_framing_label.add_theme_color_override("font_outline_color", Color.BLACK)
+	layer.add_child(_framing_label)
 	add_child(layer)
 
 

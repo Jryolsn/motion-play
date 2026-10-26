@@ -39,6 +39,11 @@ extends Resource
 @export_range(0.0, 1.0, 0.05) var grip_closed := 0.6
 @export_range(0.0, 1.0, 0.05) var grip_open := 0.35
 
+@export_group("Framing")
+## Tell the player to back up, come closer or step sideways when the phone cannot see the
+## whole body. Games can read main.gd's framing_hint either way.
+@export var show_framing_hints := true
+
 @export_group("Smoothing")
 ## Lower is smoother when standing still but lags more.
 @export_range(0.05, 10.0, 0.05) var smoothing_min_cutoff := 1.0

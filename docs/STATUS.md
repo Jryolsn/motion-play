@@ -20,6 +20,8 @@ Built while the devices were unplugged (2026-10-26 night). CI and headless tests
 
 - **Framing hints** (TV). Test: stand with feet out of view, far away and at each side edge; the TV should say "Backa lite…", "Kom lite närmare" and "Ta ett steg åt vänster/höger" (the side must match the player's own left/right).
 
+- **Launcher icon** (TV). Test: the app shows a stick-figure icon in the TV's app list instead of the Godot logo. Google TV may still show it in "Your apps" only, since Godot cannot add a TV banner without a Gradle build.
+
 ## Done
 
 - Phone pose tracking prototype with GPU/CPU fallback and full/lite model switching.

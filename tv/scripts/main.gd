@@ -17,6 +17,13 @@ var _filter := OneEuroFilter.new()
 var _live_packet: PosePacket
 ## Packet most recently applied to the avatar.
 var _shown_packet: PosePacket
+# Poses arrive at ~30 Hz but the TV draws at 60 fps, so each frame blends from the pose on
+# screen when the newest packet came in towards that packet. Costs about one packet of delay.
+var _from_points := PackedVector3Array()
+var _to_points := PackedVector3Array()
+var _visibility := PackedFloat32Array()
+var _blend_start_ms := 0
+var _blend_ms := 33.0
 var _status := ""
 var _using_live := false
 var _hud: Label
@@ -70,7 +77,8 @@ func _process(delta: float) -> void:
 		elif _recording != null:
 			packet = _recording.advance(delta)
 		if packet != null and packet != _shown_packet:
-			_show(packet)
+			_take(packet)
+		_show_blended()
 
 	var source := "Live" if _using_live else "Inspelning"
 	_hud.text = "%s · %d fps%s" % [
@@ -87,7 +95,7 @@ func _on_packet_received(packet: PosePacket) -> void:
 	_live_packet = packet
 
 
-func _show(packet: PosePacket) -> void:
+func _take(packet: PosePacket) -> void:
 	var dt := 0.0
 	if _shown_packet != null and packet.timestamp_ms > _shown_packet.timestamp_ms:
 		dt = (packet.timestamp_ms - _shown_packet.timestamp_ms) / 1000.0
@@ -95,11 +103,30 @@ func _show(packet: PosePacket) -> void:
 			dt = 0.0
 	_shown_packet = packet
 	var points := _filter.filter(packet.landmarks, dt)
-	var visibility := packet.visibility
+	_visibility = packet.visibility
 	if mirror:
 		points = PoseRetargeter.mirrored(points)
-		visibility = PoseRetargeter.mirrored_visibility(visibility)
-	_retargeter.apply(points, visibility)
+		_visibility = PoseRetargeter.mirrored_visibility(_visibility)
+	_from_points = _blended_points() if _to_points.size() == points.size() else points
+	_to_points = points
+	_blend_start_ms = Time.get_ticks_msec()
+	_blend_ms = clampf(dt * 1000.0, 15.0, 100.0) if dt > 0.0 else 33.0
+
+
+func _show_blended() -> void:
+	if not _to_points.is_empty():
+		_retargeter.apply(_blended_points(), _visibility)
+
+
+func _blended_points() -> PackedVector3Array:
+	var t := clampf((Time.get_ticks_msec() - _blend_start_ms) / _blend_ms, 0.0, 1.0)
+	if t >= 1.0:
+		return _to_points
+	var out := PackedVector3Array()
+	out.resize(_to_points.size())
+	for i in out.size():
+		out[i] = _from_points[i].lerp(_to_points[i], t)
+	return out
 
 
 func _build_stage() -> void:

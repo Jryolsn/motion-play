@@ -1,22 +1,22 @@
 # Status
- 
-Last updated: 2026-10-25
- 
+
+Last updated: 2026-10-26
+
 ## Current state
- 
-- Phone app: draws the detected skeleton over the camera preview and shows camera/pose/send rates. **UDP sender + mDNS discovery (NSD) implemented**, sends pose packets at 30 Hz per `docs/pose-protocol.md`.
-- TV app: **UDP receiver implemented**, falls back to recorded pose when no live data. mDNS registration pending (Godot 4 lacks built-in API). Not yet tested on the target device (Chromecast with Google TV).
- 
+
+- Phone app: tracks the pose and sends packets at 30 Hz over UDP (`docs/pose-protocol.md`). Finds the TV from its broadcast beacon, remembers its IP, and can connect manually by IP.
+- TV app: receives live poses on port 5005 and broadcasts a discovery beacon on port 5006. Falls back to the recorded pose (`tv/recordings/sample.mpose`) when no live data has arrived for 2 s. Mirrors the avatar by default.
+
 ## Done
- 
+
 - Phone pose tracking prototype with GPU/CPU fallback and full/lite model switching.
 - CI builds and releases for both apps, installable via Obtainium.
-- Pose packet format (`docs/pose-protocol.md`).
+- Pose packet format and discovery beacon (`docs/pose-protocol.md`).
 - TV avatar playback from a recording, with headless tests.
-- Phone→TV UDP transport (phone: NSD discovery + UDP send; TV: UDP receive + live/recording fallback).
- 
+- Phone to TV live transport, tested end to end on the real devices.
+
 ## Next
- 
-1. TV app: proper mDNS service registration (GDExtension or external `zeroconf` service).
-2. Test end-to-end on real devices (phone + Chromecast with Google TV).
-3. Performance tuning and launcher visibility on the TV device.
+
+1. Test that discovery works without entering the IP (broadcast beacon).
+2. Performance tuning and launcher visibility on the TV device.
+3. QR pairing as a fallback if broadcasts are blocked on some networks.

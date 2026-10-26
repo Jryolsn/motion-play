@@ -79,9 +79,9 @@ func _process(delta: float) -> void:
 
 
 func _on_packet_received(packet: PosePacket) -> void:
-	# UDP can reorder packets; ignore anything older than what we already have.
-	if _live_packet != null and _using_live and packet.sequence <= _live_packet.sequence \
-			and _live_packet.sequence - packet.sequence < 1000:
+	# Drop late (reordered) packets. A big jump back means the phone app restarted.
+	if _live_packet != null and packet.sequence <= _live_packet.sequence \
+			and _live_packet.sequence - packet.sequence < 30:
 		return
 	_last_live_time = Time.get_ticks_msec()
 	_live_packet = packet

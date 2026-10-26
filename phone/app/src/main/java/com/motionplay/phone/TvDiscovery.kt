@@ -1,86 +1,87 @@
 package com.motionplay.phone
 
 import android.content.Context
-import android.net.nsd.NsdManager
-import android.net.nsd.NsdServiceInfo
+import android.net.wifi.WifiManager
 import android.util.Log
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicReference
+import java.net.DatagramPacket
+import java.net.DatagramSocket
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.SocketAddress
+import java.net.SocketTimeoutException
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 
 /**
- * Discovers the TV app via mDNS (NSD). Looks for service type "_motion-play._udp.".
- * Returns the first resolved service's InetAddress and port.
+ * Finds the TV app by listening for the beacon it broadcasts on the local network
+ * (see docs/pose-protocol.md). [onFound] runs on a background thread whenever the TV's
+ * address or port changes.
  */
-class TvDiscovery(private val context: Context) {
-    private val nsdManager = context.getSystemService(Context.NSD_SERVICE) as NsdManager
-    private val serviceType = "_motion-play._udp."
-    private var discoveryListener: NsdManager.DiscoveryListener? = null
-    private var resolveListener: ResolveListener? = null
+class TvDiscovery(context: Context, private val onFound: (InetAddress, Int) -> Unit) {
+    private val multicastLock = (context.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager)
+        .createMulticastLock("motion-play").apply { setReferenceCounted(false) }
 
-    interface Callback {
-        fun onFound(address: java.net.InetAddress, port: Int)
-        fun onError(message: String)
-    }
+    @Volatile private var running = false
+    private var thread: Thread? = null
 
-    fun start(callback: Callback) {
-        stop()
-
-        discoveryListener = object : NsdManager.DiscoveryListener {
-            override fun onDiscoveryStarted(regType: String) {
-                Log.d(TAG, "Discovery started: $regType")
+    fun start() {
+        if (running) return
+        running = true
+        // Many phones drop broadcast packets unless a multicast lock is held.
+        multicastLock.acquire()
+        thread = Thread({
+            try {
+                listen()
+            } catch (e: Exception) {
+                if (running) Log.w(TAG, "Discovery stopped", e)
             }
-
-            override fun onServiceFound(serviceInfo: NsdServiceInfo) {
-                Log.d(TAG, "Service found: ${serviceInfo.serviceName}")
-                if (serviceInfo.serviceType == serviceType) {
-                    resolveListener = ResolveListener(callback)
-                    nsdManager.resolveService(serviceInfo, resolveListener!!)
-                }
-            }
-
-            override fun onServiceLost(serviceInfo: NsdServiceInfo) {
-                Log.d(TAG, "Service lost: ${serviceInfo.serviceName}")
-            }
-
-            override fun onDiscoveryStopped(serviceType: String) {
-                Log.d(TAG, "Discovery stopped: $serviceType")
-            }
-
-            override fun onStartDiscoveryFailed(serviceType: String, errorCode: Int) {
-                Log.e(TAG, "Start discovery failed: $errorCode")
-                callback.onError("Discovery start failed: $errorCode")
-            }
-
-            override fun onStopDiscoveryFailed(serviceType: String, errorCode: Int) {
-                Log.e(TAG, "Stop discovery failed: $errorCode")
-            }
-        }
-
-        nsdManager.discoverServices(serviceType, NsdManager.PROTOCOL_DNS_SD, discoveryListener!!)
+        }, "TvDiscovery").also { it.start() }
     }
 
     fun stop() {
-        discoveryListener?.let { nsdManager.stopServiceDiscovery(it) }
-        discoveryListener = null
-        resolveListener = null
+        running = false
+        thread?.interrupt()
+        thread = null
+        if (multicastLock.isHeld) multicastLock.release()
     }
 
-    private inner class ResolveListener(private val callback: Callback) : NsdManager.ResolveListener {
-        override fun onResolveFailed(serviceInfo: NsdServiceInfo, errorCode: Int) {
-            Log.e(TAG, "Resolve failed: $errorCode")
-            callback.onError("Resolve failed: $errorCode")
+    private fun listen() {
+        var last: Pair<InetAddress, Int>? = null
+        val buffer = ByteArray(64)
+        DatagramSocket(null as SocketAddress?).use { socket ->
+            socket.reuseAddress = true
+            socket.broadcast = true
+            socket.soTimeout = 1000
+            socket.bind(InetSocketAddress(BEACON_PORT))
+            while (running) {
+                val packet = DatagramPacket(buffer, buffer.size)
+                try {
+                    socket.receive(packet)
+                } catch (e: SocketTimeoutException) {
+                    continue
+                }
+                val port = parseBeacon(packet) ?: continue
+                val found = packet.address to port
+                if (found != last) {
+                    last = found
+                    onFound(packet.address, port)
+                }
+            }
         }
+    }
 
-        override fun onServiceResolved(serviceInfo: NsdServiceInfo) {
-            Log.d(TAG, "Service resolved: ${serviceInfo.host}:${serviceInfo.port}")
-            serviceInfo.host?.let { address ->
-                callback.onFound(address, serviceInfo.port)
-            } ?: callback.onError("No host address")
-        }
+    private fun parseBeacon(packet: DatagramPacket): Int? {
+        if (packet.length < BEACON_SIZE) return null
+        val bytes = ByteBuffer.wrap(packet.data, 0, packet.length).order(ByteOrder.LITTLE_ENDIAN)
+        if (bytes.int != BEACON_MAGIC || bytes.get().toInt() != BEACON_VERSION) return null
+        return bytes.short.toInt() and 0xFFFF
     }
 
     companion object {
         private const val TAG = "TvDiscovery"
+        const val BEACON_PORT = 5006
+        private const val BEACON_MAGIC = 0x5654504D // "MPTV" little-endian
+        private const val BEACON_VERSION = 1
+        private const val BEACON_SIZE = 7
     }
 }

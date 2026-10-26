@@ -7,9 +7,7 @@ import android.graphics.Matrix
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.util.Log
 import android.util.Size
-import android.view.View
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.EditText
@@ -54,7 +52,7 @@ class MainActivity : AppCompatActivity(), PoseTracker.Listener {
     @Volatile private var latencyMs = 0L
     @Volatile private var configLabel = ""
     @Volatile private var errorMessage: String? = null
-    @Volatile private var connectionStatus = "Söker TV..."
+    @Volatile private var connectionStatus = ""
 
     private val requestCameraPermission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -104,22 +102,10 @@ class MainActivity : AppCompatActivity(), PoseTracker.Listener {
         }
         sampler.start()
 
-        tvDiscovery = TvDiscovery(this)
-        tvDiscovery.start(object : TvDiscovery.Callback {
-            override fun onFound(address: InetAddress, port: Int) {
-                runOnUiThread { connectTo(address, port, "mDNS") }
-            }
-
-            override fun onError(message: String) {
-                runOnUiThread {
-                    connectionStatus = "Fel: $message"
-                }
-            }
-        })
-
-        prefs.getString(PREF_TV_IP, null)?.let { ip ->
-            runCatching { InetAddress.getByName(ip) }.getOrNull()?.let { connectTo(it, TV_PORT, "sparad") }
-        }
+        connectionStatus = getString(R.string.tv_searching)
+        tvDiscovery = TvDiscovery(this) { address, port -> runOnUiThread { connectTo(address, port) } }
+        tvDiscovery.start()
+        savedTvAddress()?.let { connectTo(it, TV_PORT) }
 
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
             startCamera()
@@ -187,10 +173,7 @@ class MainActivity : AppCompatActivity(), PoseTracker.Listener {
     private fun analyze(image: ImageProxy) {
         cameraRate.tick()
         overlay.mirrored = lensFacing == CameraSelector.LENS_FACING_FRONT
-        image.use {
-            val upright = toUprightBitmap(it)
-            tracker.detect(upright, upright.width, upright.height)
-        }
+        tracker.detect(image.use { toUprightBitmap(it) })
     }
 
     /**
@@ -210,8 +193,7 @@ class MainActivity : AppCompatActivity(), PoseTracker.Listener {
         poseRate.tick()
         this.latencyMs = latencyMs
         overlay.setPose(result, imageWidth, imageHeight)
-        val worldLm = result.worldLandmarks()
-        if (worldLm.isNotEmpty() && worldLm[0].size == UdpSender.LANDMARK_COUNT) sampler.offer(result)
+        if (result.worldLandmarks().isNotEmpty()) sampler.offer(result)
     }
 
     override fun onConfigChanged(model: PoseTracker.Model, delegate: Delegate) {
@@ -225,33 +207,37 @@ class MainActivity : AppCompatActivity(), PoseTracker.Listener {
 
     private fun showManualConnectDialog() {
         val input = EditText(this).apply {
-            hint = "TV IP-adress (t.ex. 192.168.1.96)"
+            hint = getString(R.string.tv_address_hint)
             setSingleLine(true)
             setText(prefs.getString(PREF_TV_IP, ""))
         }
         AlertDialog.Builder(this)
-            .setTitle("Anslut manuellt till TV")
+            .setTitle(R.string.connect_manually)
             .setView(input)
-            .setPositiveButton("Anslut") { _, _ ->
+            .setPositiveButton(R.string.connect) { _, _ ->
                 val ip = input.text.toString().trim()
-                if (ip.isNotEmpty()) {
-                    try {
-                        connectTo(InetAddress.getByName(ip), TV_PORT, "manuell")
-                    } catch (e: Exception) {
-                        connectionStatus = "Fel vid anslutning: ${e.message}"
-                    }
+                // Literal IPs only: getByName would do a blocking DNS lookup for host names.
+                if (IP_PATTERN.matches(ip)) {
+                    connectTo(InetAddress.getByName(ip), TV_PORT)
+                } else {
+                    connectionStatus = getString(R.string.tv_invalid_address, ip)
                 }
             }
-            .setNegativeButton("Avbryt", null)
+            .setNegativeButton(android.R.string.cancel, null)
             .show()
     }
 
     private val prefs by lazy { getSharedPreferences("motion_play", MODE_PRIVATE) }
 
-    private fun connectTo(address: InetAddress, port: Int, how: String) {
-        udpSender?.close()
+    private fun savedTvAddress(): InetAddress? =
+        prefs.getString(PREF_TV_IP, null)?.takeIf { IP_PATTERN.matches(it) }?.let { InetAddress.getByName(it) }
+
+    private fun connectTo(address: InetAddress, port: Int) {
+        val current = udpSender
+        if (current != null && current.address == address && current.port == port) return
         udpSender = UdpSender(address, port)
-        connectionStatus = "Ansluten till ${address.hostAddress}:$port ($how)"
+        current?.close()
+        connectionStatus = getString(R.string.tv_connected, "${address.hostAddress}:$port")
         prefs.edit().putString(PREF_TV_IP, address.hostAddress).apply()
     }
 
@@ -260,5 +246,6 @@ class MainActivity : AppCompatActivity(), PoseTracker.Listener {
         const val STATS_INTERVAL_MS = 500L
         const val TV_PORT = 5005
         const val PREF_TV_IP = "tv_ip"
+        val IP_PATTERN = Regex("""\d{1,3}(\.\d{1,3}){3}""")
     }
 }

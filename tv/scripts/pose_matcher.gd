@@ -33,13 +33,23 @@ static func segment_angles(points: PackedVector3Array, visibility := PackedFloat
 
 ## Largest angle between a segment and its target, in degrees. 180 if nothing is visible.
 static func error(points: PackedVector3Array, visibility: PackedFloat32Array, target: Array) -> float:
-	var angles := segment_angles(points, visibility)
 	var worst := -1.0
+	for e in segment_errors(points, visibility, target):
+		if not is_nan(e):
+			worst = maxf(worst, e)
+	return 180.0 if worst < 0.0 else worst
+
+
+## Angle between each segment and its target in degrees, NAN where it can't be seen.
+static func segment_errors(points: PackedVector3Array, visibility: PackedFloat32Array, target: Array) -> PackedFloat32Array:
+	var angles := segment_angles(points, visibility)
+	var out := PackedFloat32Array()
 	for i in angles.size():
 		if is_nan(angles[i]):
-			continue
-		worst = maxf(worst, absf(angle_difference(deg_to_rad(angles[i]), deg_to_rad(target[i]))))
-	return 180.0 if worst < 0.0 else rad_to_deg(worst)
+			out.append(NAN)
+		else:
+			out.append(rad_to_deg(absf(angle_difference(deg_to_rad(angles[i]), deg_to_rad(target[i])))))
+	return out
 
 
 ## Points for a pose with the given segment angles, for tests and the target figure.

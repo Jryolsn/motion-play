@@ -20,6 +20,8 @@ static func run(check: Callable) -> void:
 		var err := PoseMatcher.error(points, PackedFloat32Array(), target)
 		check.call(err < 1.0, "%s matches itself (%.1f)" % [pose["name"], err])
 	var up := PoseMatcher.points_for([90, 90, 90, 90])
+	var errors := PoseMatcher.segment_errors(up, PackedFloat32Array(), [90, 90, 0, 0])
+	check.call(errors[0] < 1.0 and errors[1] < 1.0 and errors[2] > 80.0, "segment errors point at the wrong arm (%s)" % [errors])
 	check.call(
 		PoseMatcher.error(up, PackedFloat32Array(), [180, 180, 0, 0]) > 80.0,
 		"arms up does not match arms out"

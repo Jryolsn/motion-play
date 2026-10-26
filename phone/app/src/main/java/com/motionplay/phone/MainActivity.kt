@@ -39,7 +39,7 @@ class MainActivity : AppCompatActivity(), PoseTracker.Listener {
 
     private lateinit var analysisExecutor: ExecutorService
     private lateinit var tracker: PoseTracker
-    private lateinit var sampler: FixedRateSampler<PoseLandmarkerResult>
+    private lateinit var sampler: FixedRateSampler<PoseFrame>
     private lateinit var tvDiscovery: TvDiscovery
     @Volatile private var udpSender: UdpSender? = null
 
@@ -100,9 +100,9 @@ class MainActivity : AppCompatActivity(), PoseTracker.Listener {
         tracker = PoseTracker(applicationContext, this, startModel)
         analysisExecutor.execute { tracker.start() }
 
-        sampler = FixedRateSampler(SEND_RATE_HZ) { result ->
+        sampler = FixedRateSampler(SEND_RATE_HZ) { frame ->
             sendRate.tick()
-            udpSender?.send(result)
+            udpSender?.send(frame.result, frame.imageWidth, frame.imageHeight)
         }
         sampler.start()
 
@@ -197,7 +197,7 @@ class MainActivity : AppCompatActivity(), PoseTracker.Listener {
         poseRate.tick()
         this.latencyMs = latencyMs
         overlay.setPose(result, imageWidth, imageHeight)
-        if (result.worldLandmarks().isNotEmpty()) sampler.offer(result)
+        if (result.worldLandmarks().isNotEmpty()) sampler.offer(PoseFrame(result, imageWidth, imageHeight))
     }
 
     override fun onConfigChanged(model: PoseTracker.Model, delegate: Delegate) {

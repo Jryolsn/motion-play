@@ -16,7 +16,7 @@ static func load_file(path: String) -> PoseRecording:
 		if packet == null:
 			break
 		recording.packets.append(packet)
-		offset += PosePacket.size_for(packet.landmarks.size())
+		offset += packet.byte_size()
 	return recording if not recording.packets.is_empty() else null
 
 

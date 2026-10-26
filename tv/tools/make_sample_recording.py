@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Writes a synthetic pose recording so the TV app can be tested without a phone.
 
-The motion (arm raises, squat, torso twist with reach) is generated, not captured.
+The motion (arm raises, squat, torso twist with reach, then steps sideways, forward and a
+jump) is generated, not captured. Image landmarks come from a pinhole camera in portrait.
 Output format: docs/pose-protocol.md.
 """
 import math
@@ -9,9 +10,15 @@ import struct
 import sys
 
 FPS = 30
-SECONDS = 12
+SECONDS = 18
 MAGIC = b"MPOS"
 VERSION = 1
+FLAG_IMAGE_LANDMARKS = 1
+# Portrait phone camera at hip height, the player 2.5 m away.
+ASPECT = 9 / 16
+CAMERA_FOV = 65.0
+CAMERA_HEIGHT = 0.9
+DISTANCE = 2.5
 
 
 def v(x, y, z):
@@ -42,7 +49,7 @@ def pose_at(t):
     # Y-up frame, the person faces +z (towards the camera), their left side is +x.
     raise_arms = smooth_pulse(t, 0.0, 2.0) + smooth_pulse(t, 2.0, 4.0)
     squat = smooth_pulse(t, 4.5, 6.5) + smooth_pulse(t, 6.5, 8.0)
-    twist = math.sin(2 * math.pi * (t - 8.0) / 4.0) * 0.6 if t > 8.0 else 0.0
+    twist = math.sin(2 * math.pi * (t - 8.0) / 4.0) * 0.6 if 8.0 < t < 12.0 else 0.0
     reach = smooth_pulse(t, 8.0, 12.0)
     head_yaw = math.sin(2 * math.pi * t / 6.0) * 0.4
 
@@ -97,14 +104,39 @@ def pose_at(t):
     lm[9] = add(head, rot_y(v(0.02, -0.05, 0.09), head_yaw))
     lm[10] = add(head, rot_y(v(-0.02, -0.05, 0.09), head_yaw))
 
+    return lm
+
+
+def placement_at(t):
+    """Sideways to the player's left, lift off the floor, forward towards the camera."""
+    side = 0.5 * smooth_pulse(t, 12.0, 13.5) - 0.5 * smooth_pulse(t, 13.5, 15.0)
+    forward = 0.6 * smooth_pulse(t, 15.0, 16.5)
+    lift = 0.25 * math.sin(math.pi * (t - 16.5) / 0.8) if 16.5 < t < 17.3 else 0.0
+    return side, lift, forward
+
+
+def project(lm, t):
+    """Image landmarks, normalized to the frame, for the body standing on the floor."""
+    side, lift, forward = placement_at(t)
+    hip_height = -min(p[1] for p in lm[27:33])
+    f = 1 / (2 * math.tan(math.radians(CAMERA_FOV) / 2))
+    out = []
+    for x, y, z in lm:
+        depth = DISTANCE - forward - z
+        u = ASPECT / 2 + f * (side + x) / depth
+        v = 0.5 - f * (hip_height + lift + y - CAMERA_HEIGHT) / depth
+        out.append((u / ASPECT, v))
+    return out
+
+
+def packet(seq, t_ms, lm, image):
+    out = MAGIC + struct.pack("<BBHII", VERSION, FLAG_IMAGE_LANDMARKS, len(lm), seq, t_ms)
     # MediaPipe world landmarks: y points down, smaller z is closer to the camera.
-    return [(x, -y, -z) for x, y, z in lm]
-
-
-def packet(seq, t_ms, landmarks):
-    out = MAGIC + struct.pack("<BBHII", VERSION, 0, len(landmarks), seq, t_ms)
-    for x, y, z in landmarks:
-        out += struct.pack("<ffff", x, y, z, 0.99)
+    for x, y, z in lm:
+        out += struct.pack("<ffff", x, -y, -z, 0.99)
+    out += struct.pack("<f", ASPECT)
+    for x, y in image:
+        out += struct.pack("<ff", x, y)
     return out
 
 
@@ -112,7 +144,8 @@ def main(path):
     with open(path, "wb") as f:
         for n in range(FPS * SECONDS):
             t = n / FPS
-            f.write(packet(n, round(t * 1000), pose_at(t)))
+            lm = pose_at(t)
+            f.write(packet(n, round(t * 1000), lm, project(lm, t)))
 
 
 if __name__ == "__main__":

@@ -13,6 +13,7 @@ var _record := false
 
 func _init() -> void:
 	title = "Fånga stjärnorna"
+	instructions = "Fånga stjärnorna med händerna\ninnan minuten är slut"
 	motion = preload("res://games/catch_stars/motion.tres")
 
 

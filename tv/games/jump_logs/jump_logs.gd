@@ -18,6 +18,7 @@ var _flash := 0.0
 
 func _init() -> void:
 	title = "Hoppa över stockarna"
+	instructions = "Hoppa när stocken kommer fram till dig\nTre missar och det är slut"
 	motion = preload("res://games/jump_logs/motion.tres")
 
 

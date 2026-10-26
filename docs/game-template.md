@@ -5,7 +5,7 @@ The TV app is a stage (`tv/scripts/main.gd`) that owns tracking, the avatar, the
 ## Add a game
 
 1. Create `tv/games/<name>/<name>.gd` that `extends MotionGame`.
-2. Set `title` (and optionally `motion`, `show_debug_hud`) in `_init()`.
+2. Set `title` (and optionally `instructions`, `motion`, `show_debug_hud`) in `_init()`. `instructions` shows big for 4 s when the game starts.
 3. Add the script path to `GAMES` in `main.gd`.
 4. Put rules that don't need nodes in their own `RefCounted` class and test them in `tv/tests/` (see `game_tests.gd`).
 

@@ -15,4 +15,18 @@
     <string name="hands_stats_off">off</string>
     <string name="hands_on">Hands: on</string>
     <string name="hands_off">Hands: off</string>
+    <string name="placement_help">Where to put the phone</string>
+    <string name="placement_help_title">Placing the phone</string>
+    <string name="placement_help_text">1. Stand the phone upright near the TV, facing where you will play. A stand, shelf or books work.\n\n2. Put it at about waist height (0.8 to 1 m).\n\n3. Stand 2.5 to 3 m away. Your whole body, head to feet, must be on screen with some space around you.\n\n4. Light the room well and avoid a bright window behind you.\n\n5. Keep the app open. The TV finds the phone by itself on the same Wi-Fi.\n\nThe text at the top of this screen tells you when everything looks right.</string>
+    <string name="guide_ready">Ready to play</string>
+    <string name="guide_no_player">Step in front of the camera</string>
+    <string name="guide_move_back">Step back a little</string>
+    <string name="guide_show_feet">Step back until your feet show</string>
+    <string name="guide_show_head">Step back until your head shows</string>
+    <string name="guide_move_closer">Come a little closer</string>
+    <string name="guide_step_left">Take a step to your left</string>
+    <string name="guide_step_right">Take a step to your right</string>
+    <string name="guide_points_up">Tilt the phone forward, the camera points up</string>
+    <string name="guide_points_down">Tilt the phone back, the camera points down</string>
+    <string name="guide_flat">Stand the phone up</string>
 </resources>

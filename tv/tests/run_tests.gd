@@ -16,6 +16,7 @@ func _initialize() -> void:
 	_test_hand_bends()
 	_test_hand_packet()
 	_test_fingers_reach_landmarks()
+	_test_framing()
 	print("Tests done, %d failure(s)" % _failures)
 	quit(1 if _failures > 0 else 0)
 
@@ -396,3 +397,36 @@ func _finger_bone(skeleton: Skeleton3D, side: String, f: int, k: int) -> int:
 		if idx >= 0:
 			return idx
 	return -1
+
+
+func _test_framing() -> void:
+	var recording := PoseRecording.load_file("res://recordings/sample.mpose")
+	var p: PosePacket = recording.packets[30]
+	_check(FramingGuide.evaluate(p) == FramingGuide.Hint.NONE, "sample stands well in frame")
+	var cases := {
+		"feet below the frame": [Vector2(0, 0.3), 1.0, FramingGuide.Hint.BACK_UP],
+		"far away": [Vector2(0, 0.3), 0.3, FramingGuide.Hint.COME_CLOSER],
+		"at the image's left edge": [Vector2(-0.4, 0), 1.0, FramingGuide.Hint.STEP_LEFT],
+		"at the image's right edge": [Vector2(0.4, 0), 1.0, FramingGuide.Hint.STEP_RIGHT],
+	}
+	for name in cases:
+		var shift: Vector2 = cases[name][0]
+		var scale: float = cases[name][1]
+		var moved := PosePacket.new()
+		moved.visibility = p.visibility
+		moved.image_aspect = p.image_aspect
+		moved.image_landmarks = p.image_landmarks.duplicate()
+		var center := Vector2(p.image_aspect * 0.5, 0.5)
+		for i in moved.image_landmarks.size():
+			var point := (p.image_landmarks[i] - center) * scale + center
+			moved.image_landmarks[i] = point + shift * Vector2(p.image_aspect, 1.0)
+		var got := FramingGuide.evaluate(moved)
+		_check(got == cases[name][2], "framing %s: hint %d, expected %d" % [name, got, cases[name][2]])
+	var guide := FramingGuide.new()
+	guide.update(p, 0.0)
+	_check(guide.hint == FramingGuide.Hint.NONE, "first packet sets the hint at once")
+	var empty := PosePacket.new()
+	guide.update(empty, 0.3)
+	_check(guide.hint == FramingGuide.Hint.NONE, "a short change does not flicker the hint")
+	guide.update(empty, 0.4)
+	_check(guide.hint == FramingGuide.Hint.NO_BODY, "a lasting change shows")

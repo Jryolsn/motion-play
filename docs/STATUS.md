@@ -18,6 +18,8 @@ Built while the devices were unplugged (2026-10-26 night). CI and headless tests
   4. If hands are rarely found at playing distance, try closer (1.5 m) to see whether it is distance or the crop.
   5. If it is too slow or too poor: keep only the grip (open/closed) value, or run hands every other frame.
 
+- **Framing hints** (TV). Test: stand with feet out of view, far away and at each side edge; the TV should say "Backa lite…", "Kom lite närmare" and "Ta ett steg åt vänster/höger" (the side must match the player's own left/right).
+
 ## Done
 
 - Phone pose tracking prototype with GPU/CPU fallback and full/lite model switching.
@@ -29,6 +31,7 @@ Built while the devices were unplugged (2026-10-26 night). CI and headless tests
 - Lite pose model is the default: on device the full model's 3D landmarks made the avatar's legs and joints look broken (A/B tested 2026-10-26).
 - Phone sends image landmarks too (packet flag bit 0); TV places the avatar in the room from them (sideways, jump, forward/back) with per-axis settings for future games. Sample recording ends with steps and a jump. Tested on the devices 2026-10-26 (TV 0.1.19, phone 0.1.17): feels good with default settings.
 - Finger tracking (untested on devices): phone runs MediaPipe Hand Landmarker on crops around the wrists and sends both hands (packet flag bit 1). TV bends the avatar's finger joints from them (`track_fingers` setting) and gives games a grip value (0 open, 1 fist) and a `grip_changed` signal.
+- Framing hints (untested on devices): TV tells the player to back up, come closer or step sideways when the phone cannot see the whole body (`FramingGuide`, `show_framing_hints`).
 - TV saves the last ~10 s of live data to `user://live.mpose` for debugging (`adb exec-out run-as com.motionplay.tv cat files/live.mpose`).
 
 ## Next

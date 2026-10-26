@@ -20,6 +20,7 @@ The TV app is meant as a template for future games. `tv/scripts/body_motion_sett
 - Per axis: `move_sideways`, `move_vertical` (jump), `move_depth` (forward/back), each with a gain and a limit. Turning an axis off locks it.
 - `camera_fov` (only affects forward/back), smoothing (`smoothing_min_cutoff`, `smoothing_beta`).
 
+- Framing: `show_framing_hints` (on-screen "back up / come closer / step left" hints; games can read `framing_hint` either way).
 - Hands: `track_fingers` (bend the avatar's fingers), `grip_closed` / `grip_open` (thresholds for a closed hand).
 
 Games can read `main.gd`'s `left_grip` / `right_grip` (0 open hand, 1 fist) and `hand_closed`, and listen to `grip_changed(side, closed)`; these work even with `track_fingers` off. Games can also read `main.gd`'s `body_offset` (avatar, after settings) and `player_offset` (player, raw meters), listen to `jumped`, and call `recenter()` to take the current distance as home. `BodyPlacement` turns the image landmarks into those meters. `HandPose` turns hand landmarks into finger bends.

@@ -73,6 +73,7 @@ func _test_retargeting() -> void:
 		for limb in PoseRetargeter.LIMBS:
 			_check_aim(skeleton, retargeter, p.landmarks, limb, frame)
 		_check_knuckles(skeleton, retargeter, p.landmarks, frame)
+		_check_poles(retargeter, p.landmarks, frame)
 	avatar.free()
 
 
@@ -138,3 +139,24 @@ func _check_knuckles(
 	actual = (actual - axis * actual.dot(axis)).normalized()
 	var dot := actual.dot(target)
 	_check(dot > 0.99, "frame %d: left knuckles follow (dot %.3f)" % [frame, dot])
+
+
+## Bent knees and elbows should point the way the landmarks bend them.
+func _check_poles(retargeter: PoseRetargeter, lm: PackedVector3Array, frame: int) -> void:
+	var rest := Basis(
+		retargeter.rest_left(), retargeter.rest_forward().cross(retargeter.rest_left()),
+		retargeter.rest_forward()
+	)
+	for pole in PoseRetargeter.POLES:
+		var start: Vector3 = rest * lm[pole[1]]
+		var middle: Vector3 = rest * lm[pole[2]]
+		var end: Vector3 = rest * lm[pole[3]]
+		var axis := (middle - start).normalized()
+		var expected := middle - (start + end) * 0.5
+		expected -= axis * expected.dot(axis)
+		if expected.length() < PoseRetargeter.MIN_BEND:
+			continue
+		var actual := retargeter.pole_direction(pole[0])
+		actual = (actual - axis * actual.dot(axis)).normalized()
+		var dot := actual.dot(expected.normalized())
+		_check(dot > 0.99, "frame %d: %s bends the right way (dot %.3f)" % [frame, pole[0], dot])

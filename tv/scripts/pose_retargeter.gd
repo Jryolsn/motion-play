@@ -184,6 +184,19 @@ static func mirrored_visibility(visibility: PackedFloat32Array) -> PackedFloat32
 	return out
 
 
+## Turns the whole pose about the vertical axis so the body faces the camera.
+static func facing_camera(points: PackedVector3Array) -> PackedVector3Array:
+	if points.size() < 33:
+		return points
+	var across := points[LEFT_HIP] - points[RIGHT_HIP] + points[LEFT_SHOULDER] - points[RIGHT_SHOULDER]
+	var turn := Basis(Vector3.UP, atan2(across.z, across.x))
+	var out := PackedVector3Array()
+	out.resize(points.size())
+	for i in points.size():
+		out[i] = turn * points[i]
+	return out
+
+
 ## Landmarks in Godot axes (see PosePacket), converted here to skeleton space.
 func apply(landmarks: PackedVector3Array, visibility: PackedFloat32Array) -> void:
 	if not is_valid() or landmarks.size() < 33:

@@ -9,13 +9,27 @@ const LIVE_TIMEOUT_MS := 2000
 const CAPTURE_PATH := "user://live.mpose"
 const CAPTURE_INTERVAL_MS := 5000
 
-## Move like a mirror image: raise your right hand and the avatar's hand on that side goes up.
-@export var mirror := true
+## Emitted once each time the player's feet leave the floor by settings.jump_threshold.
+signal jumped
+
+## Which movements this game uses. Swap in a saved .tres to change them per game.
+@export var settings: BodyMotionSettings = BodyMotionSettings.new()
+
+## Where the avatar stands relative to the stage center (after settings), in meters.
+var body_offset := Vector3.ZERO
+## Where the player stands, before settings: x to their left, y off the floor, z towards the camera.
+var player_offset := Vector3.ZERO
 
 var _retargeter: PoseRetargeter
 var _recording: PoseRecording
 var _receiver: UdpPoseReceiver
 var _filter := OneEuroFilter.new()
+var _placement := BodyPlacement.new()
+var _offset_filter := OneEuroFilter.new()
+var _from_offset := Vector3.ZERO
+var _to_offset := Vector3.ZERO
+var _in_jump := false
+var _avatar: Node3D
 ## Newest packet from the phone, not yet shown.
 var _live_packet: PosePacket
 ## Packet most recently applied to the avatar.
@@ -53,6 +67,7 @@ func _ready() -> void:
 		_status = "Avatar saknas: %s" % AVATAR_PATH
 		return
 	var avatar := avatar_scene.instantiate() as Node3D
+	_avatar = avatar
 	add_child(avatar)
 	var skeleton := find_skeleton(avatar)
 	if skeleton == null:
@@ -78,6 +93,7 @@ func _process(delta: float) -> void:
 		_using_live = live
 		_status = "Live från telefon" if live else "Ingen live-data, visar inspelning"
 		_filter.reset()
+		recenter()
 
 	if _retargeter != null and _retargeter.is_valid():
 		var packet: PosePacket = null
@@ -90,9 +106,26 @@ func _process(delta: float) -> void:
 		_show_blended()
 
 	var source := "Live" if _using_live else "Inspelning"
-	_hud.text = "%s · %d fps%s%s" % [
-		source, Engine.get_frames_per_second(), _packet_stats(),
+	_hud.text = "%s · %d fps%s%s%s" % [
+		source, Engine.get_frames_per_second(), _packet_stats(), _placement_stats(),
 		"\n" + _status if _status else ""
+	]
+
+
+## Forget the floor height and take the player's current distance as the new home.
+func recenter() -> void:
+	_placement.reset()
+	_offset_filter.reset()
+	_from_offset = Vector3.ZERO
+	_to_offset = Vector3.ZERO
+	_in_jump = false
+
+
+func _placement_stats() -> String:
+	if not _placement.has_data:
+		return ""
+	return "\nSida %+.2f m · höjd %.2f m · fram %+.2f m (avstånd %.1f m)" % [
+		player_offset.x, player_offset.y, player_offset.z, _placement.distance
 	]
 
 
@@ -128,18 +161,45 @@ func _take(packet: PosePacket) -> void:
 	_shown_packet = packet
 	var points := _filter.filter(packet.landmarks, dt)
 	_visibility = packet.visibility
-	if mirror:
+	if not settings.allow_turning:
+		points = PoseRetargeter.facing_camera(points)
+	if settings.mirror:
 		points = PoseRetargeter.mirrored(points)
 		_visibility = PoseRetargeter.mirrored_visibility(_visibility)
 	_from_points = _blended_points() if _to_points.size() == points.size() else points
 	_to_points = points
 	_blend_start_ms = Time.get_ticks_msec()
 	_blend_ms = clampf(dt * 1000.0, 15.0, 100.0) if dt > 0.0 else 33.0
+	_take_placement(packet, dt)
+
+
+func _take_placement(packet: PosePacket, dt: float) -> void:
+	_placement.camera_fov = settings.camera_fov
+	if not _placement.update(packet, dt):
+		return
+	player_offset = _placement.offset
+	if not _in_jump and player_offset.y > settings.jump_threshold:
+		_in_jump = true
+		jumped.emit()
+	elif _in_jump and player_offset.y < settings.jump_threshold * 0.5:
+		_in_jump = false
+	_offset_filter.min_cutoff = settings.smoothing_min_cutoff
+	_offset_filter.beta = settings.smoothing_beta
+	var target := settings.stage_offset(player_offset)
+	_from_offset = body_offset
+	_to_offset = _offset_filter.filter(PackedVector3Array([target]), dt)[0]
 
 
 func _show_blended() -> void:
 	if not _to_points.is_empty():
 		_retargeter.apply(_blended_points(), _visibility)
+	body_offset = _blended_offset()
+	_avatar.position = body_offset
+
+
+func _blended_offset() -> Vector3:
+	var t := clampf((Time.get_ticks_msec() - _blend_start_ms) / _blend_ms, 0.0, 1.0)
+	return _from_offset.lerp(_to_offset, t)
 
 
 func _blended_points() -> PackedVector3Array:

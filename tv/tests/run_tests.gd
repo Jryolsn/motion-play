@@ -10,6 +10,9 @@ func _initialize() -> void:
 	_test_recording()
 	_test_filter_holds_still_input()
 	_test_retargeting()
+	_test_placement()
+	_test_settings()
+	_test_facing_camera()
 	print("Tests done, %d failure(s)" % _failures)
 	quit(1 if _failures > 0 else 0)
 
@@ -25,7 +28,7 @@ func _test_recording() -> void:
 	_check(recording != null, "sample recording loads")
 	if recording == null:
 		return
-	_check(recording.packets.size() == 360, "sample has 360 frames")
+	_check(recording.packets.size() == 540, "sample has 540 frames")
 	_check(recording.packets[0].landmarks.size() == 33, "33 landmarks per frame")
 	var p := recording.packets[0]
 	_check(
@@ -33,6 +36,61 @@ func _test_recording() -> void:
 		"shoulders above hips after axis conversion"
 	)
 	_check(recording.advance(0.5).timestamp_ms >= 466, "playback advances in time")
+
+
+## The sample steps 0.5 m left (t 12.75 s), 0.5 m right (14.25 s), 0.6 m forward (15.75 s)
+## and jumps 0.25 m (16.9 s), seen by a 65 degree portrait camera.
+func _test_placement() -> void:
+	var recording := PoseRecording.load_file("res://recordings/sample.mpose")
+	_check(not recording.packets[0].image_landmarks.is_empty(), "sample has image landmarks")
+	var placement := BodyPlacement.new()
+	var at := {}
+	for i in recording.packets.size():
+		placement.update(recording.packets[i], 1.0 / 30.0 if i > 0 else 0.0)
+		at[i] = placement.offset
+	_check(absf(placement.home_distance - 2.5) < 0.15, "home distance ~2.5 m (%.2f)" % placement.home_distance)
+	for case in [
+		[30, Vector3.ZERO], [165, Vector3.ZERO], [382, Vector3(0.5, 0, 0)],
+		[427, Vector3(-0.5, 0, 0)], [472, Vector3(0, 0, 0.6)], [507, Vector3(0, 0.25, 0)],
+	]:
+		var got: Vector3 = at[case[0]]
+		var want: Vector3 = case[1]
+		_check(
+			got.distance_to(want) < 0.08,
+			"frame %d: placement %s, expected %s" % [case[0], got, want]
+		)
+
+
+func _test_settings() -> void:
+	var settings := BodyMotionSettings.new()
+	var raw := Vector3(0.5, 0.23, 3.0)
+	_check(
+		settings.stage_offset(raw).is_equal_approx(Vector3(-0.5, 0.2, settings.depth_limit)),
+		"mirrored sideways, jump past the deadzone, depth clamped"
+	)
+	settings.move_depth = false
+	settings.move_vertical = false
+	settings.mirror = false
+	settings.sideways_gain = 2.0
+	_check(
+		settings.stage_offset(raw).is_equal_approx(Vector3(1.0, 0, 0)),
+		"locked axes stay at zero"
+	)
+
+
+func _test_facing_camera() -> void:
+	var points := PackedVector3Array()
+	points.resize(33)
+	var turn := Basis(Vector3.UP, 0.7)
+	points[PoseRetargeter.LEFT_HIP] = turn * Vector3(0.1, 0, 0)
+	points[PoseRetargeter.RIGHT_HIP] = turn * Vector3(-0.1, 0, 0)
+	points[PoseRetargeter.LEFT_SHOULDER] = turn * Vector3(0.18, 0.5, 0)
+	points[PoseRetargeter.RIGHT_SHOULDER] = turn * Vector3(-0.18, 0.5, 0)
+	var out := PoseRetargeter.facing_camera(points)
+	_check(
+		out[PoseRetargeter.LEFT_HIP].is_equal_approx(Vector3(0.1, 0, 0)),
+		"facing_camera undoes a turn (%s)" % out[PoseRetargeter.LEFT_HIP]
+	)
 
 
 func _test_filter_holds_still_input() -> void:

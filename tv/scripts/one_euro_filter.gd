@@ -10,7 +10,7 @@ var _value := PackedVector3Array()
 var _speed := PackedVector3Array()
 
 
-func _init(p_min_cutoff := 1.5, p_beta := 0.5, p_d_cutoff := 1.0) -> void:
+func _init(p_min_cutoff := 1.0, p_beta := 0.5, p_d_cutoff := 1.0) -> void:
 	min_cutoff = p_min_cutoff
 	beta = p_beta
 	d_cutoff = p_d_cutoff

@@ -170,11 +170,22 @@ func apply(landmarks: PackedVector3Array, visibility: PackedFloat32Array) -> voi
 	for i in landmarks.size():
 		lm[i] = _body_rest * landmarks[i]
 
+	# Without shoulders there is nothing to anchor the body to: keep the last pose.
+	if not _visible(visibility, [LEFT_SHOULDER, RIGHT_SHOULDER]):
+		return
 	var hips_mid := (lm[LEFT_HIP] + lm[RIGHT_HIP]) * 0.5
 	var shoulders_mid := (lm[LEFT_SHOULDER] + lm[RIGHT_SHOULDER]) * 0.5
 	var torso_up := shoulders_mid - hips_mid
+	# Hips out of view, or a torso tipped past ~60 degrees (bad landmarks while walking into
+	# the frame): stand the body upright instead of tipping the avatar over.
+	var hips_ok := _visible(visibility, [LEFT_HIP, RIGHT_HIP]) \
+		and torso_up.normalized().dot(_body_rest.y) > 0.5
+	if not hips_ok:
+		torso_up = _body_rest.y
 	var rest_inverse := _body_rest.inverse()
-	var hips_turn := Quaternion(_frame(lm[LEFT_HIP] - lm[RIGHT_HIP], torso_up) * rest_inverse)
+	var hips_turn := Quaternion.IDENTITY
+	if hips_ok:
+		hips_turn = Quaternion(_frame(lm[LEFT_HIP] - lm[RIGHT_HIP], torso_up) * rest_inverse)
 	var chest_turn := Quaternion(
 		_frame(lm[LEFT_SHOULDER] - lm[RIGHT_SHOULDER], torso_up) * rest_inverse
 	)

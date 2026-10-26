@@ -12,7 +12,7 @@ Last updated: 2026-10-26
 Built while the devices were unplugged (2026-10-26 night). CI and headless tests pass, but nothing below has run on the phone or TV yet.
 
 - **Finger tracking** (phone and TV). Test:
-  1. Phone stats show `Hands  N fps, 2 found` with both hands up at 2-3 m; the grey/green squares in the preview sit on the hands (green = hand found).
+  1. Phone stats show `Hands  N fps, 2 found` with both hands up at 2-3 m; the grey/green squares in the preview sit on the hands (green = hand found), and the green hand skeleton drawn inside follows your fingers.
   2. Camera and pose fps stay near 30 with hands on. Compare with the `Hands: off` button. Note phone heat after ~10 min.
   3. On the TV, fists, open hands and pointing show on the avatar's fingers, on the right side when mirrored.
   4. If hands are rarely found at playing distance, try closer (1.5 m) to see whether it is distance or the crop.

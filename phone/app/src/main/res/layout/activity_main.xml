@@ -28,6 +28,27 @@
         android:textColor="@android:color/white"
         android:textSize="14sp" />
 
+    <TextView
+        android:id="@+id/guide"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top|center_horizontal"
+        android:layout_marginTop="220dp"
+        android:background="#B3000000"
+        android:gravity="center"
+        android:padding="16dp"
+        android:textColor="@android:color/white"
+        android:textSize="24sp"
+        android:textStyle="bold" />
+
+    <Button
+        android:id="@+id/placement_help"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom|center_horizontal"
+        android:layout_marginBottom="96dp"
+        android:text="@string/placement_help" />
+
     <Button
         android:id="@+id/switch_camera"
         android:layout_width="wrap_content"

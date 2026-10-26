@@ -5,6 +5,7 @@ camerax = "1.6.2"
 coreKtx = "1.19.1"
 appcompat = "1.8.0"
 activity = "1.13.0"
+junit = "4.13.2"
 
 [libraries]
 mediapipe-tasks-vision = { module = "com.google.mediapipe:tasks-vision", version.ref = "mediapipe" }
@@ -15,6 +16,7 @@ camera-view = { module = "androidx.camera:camera-view", version.ref = "camerax" 
 core-ktx = { module = "androidx.core:core-ktx", version.ref = "coreKtx" }
 appcompat = { module = "androidx.appcompat:appcompat", version.ref = "appcompat" }
 activity-ktx = { module = "androidx.activity:activity-ktx", version.ref = "activity" }
+junit = { module = "junit:junit", version.ref = "junit" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

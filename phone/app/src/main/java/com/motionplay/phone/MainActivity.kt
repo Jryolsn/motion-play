@@ -4,6 +4,10 @@ import android.Manifest
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Matrix
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -33,11 +37,15 @@ import java.net.InetAddress
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
-class MainActivity : AppCompatActivity(), PoseTracker.Listener {
+class MainActivity : AppCompatActivity(), PoseTracker.Listener, SensorEventListener {
 
     private lateinit var previewView: PreviewView
     private lateinit var overlay: OverlayView
     private lateinit var statsText: TextView
+    private lateinit var guideText: TextView
+    private lateinit var sensorManager: SensorManager
+    @Volatile private var framing = PlacementCheck.Framing.NO_PLAYER
+    @Volatile private var pitch: Double? = null
 
     private lateinit var analysisExecutor: ExecutorService
     private lateinit var tracker: PoseTracker
@@ -76,6 +84,7 @@ class MainActivity : AppCompatActivity(), PoseTracker.Listener {
                 handsLabel(),
                 connectionStatus,
             )
+            guideText.text = getString(guideMessage())
             uiHandler.postDelayed(this, STATS_INTERVAL_MS)
         }
     }
@@ -88,6 +97,13 @@ class MainActivity : AppCompatActivity(), PoseTracker.Listener {
         previewView = findViewById(R.id.preview)
         overlay = findViewById(R.id.overlay)
         statsText = findViewById(R.id.stats)
+        guideText = findViewById(R.id.guide)
+        sensorManager = getSystemService(SENSOR_SERVICE) as SensorManager
+        findViewById<Button>(R.id.placement_help).setOnClickListener { showPlacementHelp() }
+        if (!prefs.getBoolean(PREF_HELP_SHOWN, false)) {
+            prefs.edit().putBoolean(PREF_HELP_SHOWN, true).apply()
+            showPlacementHelp()
+        }
         findViewById<Button>(R.id.switch_camera).setOnClickListener {
             lensFacing = if (lensFacing == CameraSelector.LENS_FACING_BACK) {
                 CameraSelector.LENS_FACING_FRONT
@@ -142,10 +158,15 @@ class MainActivity : AppCompatActivity(), PoseTracker.Listener {
     override fun onResume() {
         super.onResume()
         uiHandler.post(statsUpdater)
+        // Gravity is the filtered accelerometer; fall back to the raw one where it is missing.
+        val sensor = sensorManager.getDefaultSensor(Sensor.TYPE_GRAVITY)
+            ?: sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+        sensor?.let { sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_UI) }
     }
 
     override fun onPause() {
         uiHandler.removeCallbacks(statsUpdater)
+        sensorManager.unregisterListener(this)
         super.onPause()
     }
 
@@ -235,6 +256,11 @@ class MainActivity : AppCompatActivity(), PoseTracker.Listener {
         poseRate.tick()
         this.latencyMs = latencyMs
         overlay.setPose(result, imageWidth, imageHeight)
+        framing = PlacementCheck.framing(
+            result.landmarks().firstOrNull().orEmpty().map {
+                PlacementCheck.Point(it.x(), it.y(), it.visibility().orElse(1f))
+            },
+        )
         lastPose = result.landmarks().firstOrNull()
         val hands = handTracker.latest?.takeIf {
             handsEnabled && SystemClock.uptimeMillis() - it.timestampMs < HAND_MAX_AGE_MS
@@ -249,6 +275,41 @@ class MainActivity : AppCompatActivity(), PoseTracker.Listener {
 
     override fun onError(message: String) {
         errorMessage = message
+    }
+
+    override fun onSensorChanged(event: SensorEvent) {
+        val (x, y, z) = event.values
+        pitch = PlacementCheck.cameraPitch(x, y, z, lensFacing == CameraSelector.LENS_FACING_FRONT)
+    }
+
+    override fun onAccuracyChanged(sensor: Sensor, accuracy: Int) = Unit
+
+    /** Phone tilt first, since the framing can't be fixed while the camera points wrong. */
+    private fun guideMessage(): Int {
+        when (pitch?.let { PlacementCheck.tilt(it) }) {
+            PlacementCheck.Tilt.CAMERA_POINTS_UP -> return R.string.guide_points_up
+            PlacementCheck.Tilt.CAMERA_POINTS_DOWN -> return R.string.guide_points_down
+            PlacementCheck.Tilt.FLAT -> return R.string.guide_flat
+            else -> Unit
+        }
+        return when (framing) {
+            PlacementCheck.Framing.OK -> R.string.guide_ready
+            PlacementCheck.Framing.NO_PLAYER -> R.string.guide_no_player
+            PlacementCheck.Framing.MOVE_BACK -> R.string.guide_move_back
+            PlacementCheck.Framing.SHOW_FEET -> R.string.guide_show_feet
+            PlacementCheck.Framing.SHOW_HEAD -> R.string.guide_show_head
+            PlacementCheck.Framing.MOVE_CLOSER -> R.string.guide_move_closer
+            PlacementCheck.Framing.STEP_LEFT -> R.string.guide_step_left
+            PlacementCheck.Framing.STEP_RIGHT -> R.string.guide_step_right
+        }
+    }
+
+    private fun showPlacementHelp() {
+        AlertDialog.Builder(this)
+            .setTitle(R.string.placement_help_title)
+            .setMessage(R.string.placement_help_text)
+            .setPositiveButton(android.R.string.ok, null)
+            .show()
     }
 
     private fun showManualConnectDialog() {
@@ -294,6 +355,7 @@ class MainActivity : AppCompatActivity(), PoseTracker.Listener {
         const val STATS_INTERVAL_MS = 500L
         const val TV_PORT = 5005
         const val PREF_TV_IP = "tv_ip"
+        const val PREF_HELP_SHOWN = "placement_help_shown"
         val IP_PATTERN = Regex("""\d{1,3}(\.\d{1,3}){3}""")
     }
 }

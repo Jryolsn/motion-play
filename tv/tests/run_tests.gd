@@ -42,6 +42,12 @@ func _test_recording() -> void:
 		"shoulders above hips after axis conversion"
 	)
 	_check(recording.advance(0.5).timestamp_ms >= 466, "playback advances in time")
+	_check(p.hands.size() == 2 and p.hands[0].size() == 21, "sample has both hands")
+	# Hands open at t = 0 and close into fists at t = 1.5 s.
+	var open_grip := HandPose.grip(HandPose.bends(p.hands[0], true))
+	var fist: PosePacket = recording.packets[45]
+	var fist_grip := HandPose.grip(HandPose.bends(fist.hands[1], false))
+	_check(open_grip < 0.1 and fist_grip > 0.85, "sample hands open and close (%.2f, %.2f)" % [open_grip, fist_grip])
 
 
 ## The sample steps 0.5 m left (t 12.75 s), 0.5 m right (14.25 s), 0.6 m forward (15.75 s)

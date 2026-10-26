@@ -11,7 +11,7 @@ import com.google.mediapipe.tasks.vision.poselandmarker.PoseLandmarker
 import com.google.mediapipe.tasks.vision.poselandmarker.PoseLandmarkerResult
 
 /**
- * Wraps MediaPipe Pose Landmarker and adapts to the device: starts with the full model on GPU,
+ * Wraps MediaPipe Pose Landmarker and adapts to the device: starts with the given model on GPU,
  * falls back to CPU if the GPU delegate fails and to the lite model if inference is too slow.
  *
  * [start], [detect] and [close] must be called from the same single thread.
@@ -19,7 +19,7 @@ import com.google.mediapipe.tasks.vision.poselandmarker.PoseLandmarkerResult
 class PoseTracker(
     private val context: Context,
     private val listener: Listener,
-    startModel: Model = Model.FULL,
+    startModel: Model = Model.LITE,
 ) {
     enum class Model(val assetName: String) {
         LITE("pose_landmarker_lite.task"),

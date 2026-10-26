@@ -93,9 +93,10 @@ class MainActivity : AppCompatActivity(), PoseTracker.Listener {
         findViewById<Button>(R.id.manual_connect).setOnClickListener { showManualConnectDialog() }
 
         analysisExecutor = Executors.newSingleThreadExecutor()
-        // For comparing models: adb shell am start -n <package>/.MainActivity --es model lite
-        val lite = intent.getStringExtra("model") == "lite"
-        val startModel = if (lite) PoseTracker.Model.LITE else PoseTracker.Model.FULL
+        // Lite is the default: on device its world landmarks drive the avatar far better than
+        // full's. Compare with: adb shell am start -n <package>/.MainActivity --es model full
+        val full = intent.getStringExtra("model") == "full"
+        val startModel = if (full) PoseTracker.Model.FULL else PoseTracker.Model.LITE
         tracker = PoseTracker(applicationContext, this, startModel)
         analysisExecutor.execute { tracker.start() }
 

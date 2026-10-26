@@ -2,6 +2,7 @@ extends RefCounted
 ## Game template checks, run from run_tests.gd.
 
 const Main := preload("res://scripts/main.gd")
+const FakeStage := preload("res://tests/fake_stage.gd")
 
 
 static func run(check: Callable) -> void:
@@ -75,3 +76,35 @@ static func run(check: Callable) -> void:
 		jumps.update(0.05, true)
 	check.call(jumps.lives == JumpRound.LIVES and jumps.score > 3, "jumping clears the logs (%d)" % jumps.score)
 	check.call(jumps.speed > JumpRound.START_SPEED, "logs speed up")
+
+
+## Runs each game for a few simulated seconds on a fake stage, through a restart, to catch
+## runtime errors in the UI code.
+static func smoke(check: Callable, root: Node) -> void:
+	var stage := FakeStage.new()
+	root.add_child(stage)
+	var points := PoseMatcher.points_for([90, 90, 90, 90])
+	var visibility := PackedFloat32Array()
+	visibility.resize(33)
+	visibility.fill(1.0)
+	for path in Main.GAMES:
+		if path == "":
+			continue
+		var game := (load(path) as GDScript).new() as MotionGame
+		game.stage = stage
+		stage.add_child(game)
+		# Nodes added during SceneTree._initialize don't get _ready yet.
+		if game.ui == null:
+			game._ready()
+		check.call(game.ui != null and game.ui.get_child_count() > 0, "%s builds its UI" % path)
+		for i in 200:
+			stage.pose_updated.emit(points, visibility)
+			if i % 20 == 0:
+				stage.jumped.emit()
+			stage.in_view = i % 50 < 40
+			game._process(0.1)
+		game._game_restart()
+		game._process(0.1)
+		check.call(game.ui.get_child_count() > 0, "%s rebuilds its UI after a restart" % path)
+		game.free()
+	stage.free()

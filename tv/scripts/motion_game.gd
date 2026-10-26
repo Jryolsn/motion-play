@@ -56,6 +56,8 @@ func _show_intro() -> void:
 	label.offset_top += 180
 	label.offset_bottom += 180
 	ui.add_child(label)
+	if not label.is_inside_tree():
+		return
 	var tween := label.create_tween()
 	tween.tween_interval(INTRO_S)
 	tween.tween_property(label, "modulate:a", 0.0, 0.5)

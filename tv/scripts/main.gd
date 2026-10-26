@@ -8,9 +8,14 @@ const LIVE_TIMEOUT_MS := 2000
 ## The last ~10 s of live data, saved for offline debugging (pull with adb run-as).
 const CAPTURE_PATH := "user://live.mpose"
 const CAPTURE_INTERVAL_MS := 5000
+## Games picked with left/right on the remote. "" is free play with just the avatar.
+const GAMES := ["", "res://games/copy_pose/copy_pose.gd"]
+const PREFS_PATH := "user://prefs.cfg"
 
 ## Emitted once each time the player's feet leave the floor by settings.jump_threshold.
 signal jumped
+## Emitted for each new pose, in avatar space as shown on the TV (see MotionGame._game_pose).
+signal pose_updated(points: PackedVector3Array, visibility: PackedFloat32Array)
 ## Emitted when the player closes or opens a hand. side is the player's own "Left"/"Right".
 signal grip_changed(side: String, closed: bool)
 
@@ -65,6 +70,9 @@ var _framing := FramingGuide.new()
 var _framing_label: Label
 var _last_live_time := -LIVE_TIMEOUT_MS
 var _next_capture_ms := 0
+var _game: MotionGame
+var _game_index := 0
+var _default_settings: BodyMotionSettings
 # Per player hand (left, right): smoothed finger bends blended like the body points.
 var _finger_filters := [OneEuroFilter.new(4.0, 1.0), OneEuroFilter.new(4.0, 1.0)]
 var _from_fingers: Array[PackedVector3Array] = [PackedVector3Array(), PackedVector3Array()]
@@ -75,6 +83,7 @@ var _hand_weight := [0.0, 0.0]
 
 func _ready() -> void:
 	_build_stage()
+	_default_settings = settings
 	_recording = PoseRecording.load_file(RECORDING_PATH)
 
 	_receiver = UdpPoseReceiver.new()
@@ -102,6 +111,9 @@ func _ready() -> void:
 		return
 	var forward := skeleton.global_basis * _retargeter.rest_forward()
 	avatar.rotate_y(-atan2(forward.x, forward.z))
+	var prefs := ConfigFile.new()
+	prefs.load(PREFS_PATH)
+	start_game(prefs.get_value("game", "index", 0))
 
 
 func _process(delta: float) -> void:
@@ -130,13 +142,52 @@ func _process(delta: float) -> void:
 		_show_fingers(delta)
 
 	framing_hint = _framing.hint if _using_live else FramingGuide.Hint.NONE
-	_framing_label.text = _framing.text() if _using_live and settings.show_framing_hints else ""
+	_framing_label.text = "" if not settings.show_framing_hints \
+		else _framing.text() if _using_live else "Starta Motion Play på telefonen för att spela"
 
 	var source := "Live" if _using_live else "Inspelning"
-	_hud.text = "%s · %d fps%s%s%s" % [
+	_hud.visible = _game == null or _game.show_debug_hud
+	_hud.text = "%s · %d fps%s%s%s\n%s (◀ ▶ byter spel, OK startar om)" % [
 		source, Engine.get_frames_per_second(), _packet_stats(), _placement_stats(),
-		"\n" + _status if _status else ""
+		"\n" + _status if _status else "", _game.title if _game != null else "Fri lek"
 	]
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event.is_action_pressed("ui_right"):
+		start_game(_game_index + 1)
+	elif event.is_action_pressed("ui_left"):
+		start_game(_game_index - 1)
+	elif event.is_action_pressed("ui_accept"):
+		recenter()
+		if _game != null:
+			_game._game_restart()
+
+
+## Switch to GAMES[index] (wrapping around) and remember it for the next start.
+func start_game(index: int) -> void:
+	if _game != null:
+		_game.queue_free()
+		_game = null
+	_game_index = posmod(index, GAMES.size())
+	settings = _default_settings
+	var path: String = GAMES[_game_index]
+	if path != "":
+		_game = (load(path) as GDScript).new() as MotionGame
+		if _game.motion != null:
+			settings = _game.motion
+		_game.stage = self
+		add_child(_game)
+	recenter()
+	var prefs := ConfigFile.new()
+	prefs.load(PREFS_PATH)
+	prefs.set_value("game", "index", _game_index)
+	prefs.save(PREFS_PATH)
+
+
+## False while the framing hints ask the player to move. True while the recording plays.
+func player_in_view() -> bool:
+	return framing_hint == FramingGuide.Hint.NONE or not settings.show_framing_hints
 
 
 ## Forget the floor height and take the player's current distance as the new home.
@@ -193,6 +244,7 @@ func _take(packet: PosePacket) -> void:
 	if settings.mirror:
 		points = PoseRetargeter.mirrored(points)
 		_visibility = PoseRetargeter.mirrored_visibility(_visibility)
+	pose_updated.emit(points, _visibility)
 	_from_points = _blended_points() if _to_points.size() == points.size() else points
 	_to_points = points
 	_blend_start_ms = Time.get_ticks_msec()

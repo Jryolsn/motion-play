@@ -1,0 +1,33 @@
+# Making a game
+
+The TV app is a stage (`tv/scripts/main.gd`) that owns tracking, the avatar, the framing hints and the debug HUD. Games sit on top of it.
+
+## Add a game
+
+1. Create `tv/games/<name>/<name>.gd` that `extends MotionGame`.
+2. Set `title` (and optionally `motion`, `show_debug_hud`) in `_init()`.
+3. Add the script path to `GAMES` in `main.gd`.
+4. Put rules that don't need nodes in their own `RefCounted` class and test them in `tv/tests/` (see `game_tests.gd`).
+
+On the TV, left/right on the remote switches game and OK restarts it. The choice is saved in `user://prefs.cfg`.
+
+## What a game gets
+
+| Hook | When |
+|---|---|
+| `_game_start()` | Once the game's `ui` layer exists, and again after a restart. |
+| `_game_pose(points, visibility)` | Each new pose. Points are as shown on the TV: x to the screen's right, y up, +z towards the viewer, after mirroring. |
+| `_game_jump()` | When the player jumps (`BodyMotionSettings.jump_threshold`). |
+| `_game_restart()` | OK on the remote. Clears `ui` and calls `_game_start()` by default. |
+| `player_in_view()` | False while the framing hints ask the player to move. Pause timers on it. |
+| `stage.body_offset`, `stage.player_offset` | Avatar and player position in meters (see AGENT.md). |
+
+## Per-game settings
+
+`motion` is a `BodyMotionSettings` resource. Save one as `tv/games/<name>/motion.tres` and turn off what the game should not use, e.g. `move_depth = false`. Leaving `motion` null keeps the stage defaults.
+
+Turn off the framing hints with `show_framing_hints = false` in `motion`, and the debug HUD with `show_debug_hud = false`.
+
+## Example: Härma posen
+
+`tv/games/copy_pose/`: a stick figure shows a pose, the player copies it with the arms and holds it for 0.6 s to score. Eight poses per round, six seconds each, then a new round. `PoseMatcher` compares arm segment angles seen from the front; `CopyPoseRound` holds the rules.

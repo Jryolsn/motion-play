@@ -2,6 +2,7 @@ extends SceneTree
 ## Headless checks run in CI: godot --headless --path tv --script res://tests/run_tests.gd
 
 const Main := preload("res://scripts/main.gd")
+const GameTests := preload("res://tests/game_tests.gd")
 
 var _failures := 0
 
@@ -17,6 +18,7 @@ func _initialize() -> void:
 	_test_hand_packet()
 	_test_fingers_reach_landmarks()
 	_test_framing()
+	GameTests.run(_check)
 	print("Tests done, %d failure(s)" % _failures)
 	quit(1 if _failures > 0 else 0)
 

@@ -33,6 +33,8 @@ At 2-3 m a hand is only ~60-70 px tall even in a 1280x960 frame, so the phone do
 
 - Builds run in GitHub Actions on every push: `.github/workflows/phone.yml` and `.github/workflows/tv.yml`.
 - The TV workflow runs headless tests (`tv/tests/run_tests.gd`) before exporting the APK. Keep CI green.
+- The TV test step fails on any "SCRIPT ERROR"/"Parse Error" in the log, since Godot otherwise skips tests whose scripts fail to compile. Give `:=` variables an explicit type when the value comes from an untyped Array or Dictionary.
+- The phone workflow runs JUnit tests (`phone/app/src/test/`) with `testDebugUnitTest`; keep pure logic (like `PlacementCheck`) out of Android classes so it can be tested there.
 - Each build is published as a GitHub release: `phone-v0.1.<run>` and `tv-v0.1.<run>`. Versions must be unique so Obtainium detects updates.
 - Both apps release from one repo, so Obtainium uses title filters `^Phone app` and `^TV app`. Keep release titles starting with those prefixes.
 - Local Android/Godot builds may not work in cloud sandboxes. For a quick GDScript syntax check: `pip install gdtoolkit` then `gdparse <file>`.

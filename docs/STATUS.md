@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-10-26
+Last updated: 2026-10-27
 
 ## Current state
 
@@ -36,11 +36,29 @@ Built while the devices were unplugged (2026-10-26 night). CI and headless tests
 - Finger tracking (untested on devices): phone runs MediaPipe Hand Landmarker on crops around the wrists and sends both hands (packet flag bit 1). TV bends the avatar's finger joints from them (`track_fingers` setting) and gives games a grip value (0 open, 1 fist) and a `grip_changed` signal.
 - Framing hints (untested on devices): TV tells the player to back up, come closer or step sideways when the phone cannot see the whole body (`FramingGuide`, `show_framing_hints`).
 - The sample recording's hands open and close into fists (the right hand points during the twist), so the TV shows finger motion without a phone.
+- Game template (untested on devices): games extend `MotionGame` in `tv/games/<name>/` with their own motion settings (`docs/game-template.md`). Left/right on the remote switches game (name shown big for 2.5 s), OK restarts, up/down hides the info text. Three example games: Härma posen (copy an arm pose, wrong arm segments turn red), Fånga stjärnorna (catch falling stars with the hands), Hoppa över stockarna (jump over rolling logs). Best score per game in `user://prefs.cfg`. Games pause while the framing hints show.
+- Phone placement guide (untested on devices): the phone shows one hint at a time (tilt from the gravity sensor, then framing) and a "Where to put the phone" help dialog that opens on first start.
+- CI: the TV test step fails unless the summary reports 0 failures and the log has no script or parse errors; every game is smoke-tested on a fake stage. The phone runs JUnit tests.
 - TV saves the last ~10 s of live data to `user://live.mpose` for debugging (`adb exec-out run-as com.motionplay.tv cat files/live.mpose`).
+
+## Overnight 2026-10-26/27: what to test on the devices
+
+Built without any device testing; everything below has only passed CI. All merged to `main`, each PR can be reverted on its own.
+
+| PR | What | How to test |
+|---|---|---|
+| #14 | Game template + Härma posen | Press right on the remote to reach "Härma posen". Copy the stick figure with your arms; holding it ~0.6 s scores. OK restarts. Without the phone the TV says "Starta Motion Play på telefonen för att spela". |
+| #15 | Phone placement guide | Fresh install shows the placement dialog once. Tilt the phone more than ~12° back/forward and the top hint says so; lay it flat for "Stand the phone up". Step out of view, too close, too far, sideways. Check the hint doesn't cover the stats box. |
+| #16 | Fånga stjärnorna + best scores | Touching a falling star with the avatar's hand catches it. Check reach (stars within ±30 % of the screen width) and the catch radius. The record shows after a round. |
+| #17 | Hoppa över stockarna | Logs roll in from the right; a real jump should clear them and standing still costs a life. Tune speed and hit zone if needed. |
+| #19 | Game name banner, hide info | Left/right shows the game name big for ~2.5 s. Up/down hides/shows the corner info, remembered after a restart. |
+| #20 | Smoke test of all games | CI only. |
+| #22 | Arm feedback in Härma posen | Arm segments you don't match yet turn red on the stick figure. |
+| #24 | "Spelet väntar på dig" | During a game, step out of view: the hint gets a second line and the timer stops. |
 
 ## Next
 
-1. Device test of finger tracking (see above).
+1. Device test of finger tracking and the overnight PRs (see above).
 2. Tune room movement per game (`camera_fov`, gains, smoothing) as games need it.
 3. Test that discovery works without entering the IP (broadcast beacon).
 4. Performance tuning and launcher visibility on the TV device.

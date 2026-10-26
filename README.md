@@ -45,13 +45,21 @@ All builds share the debug key in `phone/app/debug.keystore`, so a new build ins
 
 ## TV app
 
-A Godot 4 project that shows a 3D avatar and moves it from poses. For now it plays a built-in synthetic recording (`tv/recordings/sample.mpose`, made by `tv/tools/make_sample_recording.py`); live poses from the phone come next. The packet format is in [docs/pose-protocol.md](docs/pose-protocol.md).
+A Godot 4 project that shows a 3D avatar and moves it from the phone's live poses (UDP, found by a broadcast beacon). Without a phone it plays a built-in recording (`tv/recordings/sample.mpose`, made by `tv/tools/make_sample_recording.py`). The packet format is in [docs/pose-protocol.md](docs/pose-protocol.md).
 
 - `scripts/pose_retargeter.gd` turns landmarks into bone rotations: torso and head get a full orientation, arms and legs are aimed at the next joint.
 - `scripts/one_euro_filter.gd` smooths jitter without adding much lag.
 - The avatar is the mannequin from Quaternius' Universal Animation Library (CC0). It is not stored in git: run `tv/tools/fetch_assets.sh` before opening the project in Godot 4.7. The retargeter also maps VRoid (VRM) bone names.
 
 Every push that touches `tv/` builds and tests the app in GitHub Actions and publishes `motion-play-tv.apk` as release `tv-v0.1.<run>`, the same way as the phone app.
+
+### Playing
+
+1. Start the TV app, then the phone app on the same Wi-Fi. The phone finds the TV by itself.
+2. Place the phone as its "Where to put the phone" guide says; the hint at the top says when it looks right.
+3. On the remote: left/right switches game (free play, Härma posen, Fånga stjärnorna, Hoppa över stockarna), OK restarts and recenters, up/down hides the info text.
+
+Making a new game: [docs/game-template.md](docs/game-template.md).
 
 ### Two apps from one repo in Obtainium
 

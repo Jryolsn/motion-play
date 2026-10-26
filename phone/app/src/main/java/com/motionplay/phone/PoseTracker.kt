@@ -19,6 +19,7 @@ import com.google.mediapipe.tasks.vision.poselandmarker.PoseLandmarkerResult
 class PoseTracker(
     private val context: Context,
     private val listener: Listener,
+    startModel: Model = Model.FULL,
 ) {
     enum class Model(val assetName: String) {
         LITE("pose_landmarker_lite.task"),
@@ -32,7 +33,7 @@ class PoseTracker(
     }
 
     private var landmarker: PoseLandmarker? = null
-    private var model = Model.FULL
+    private var model = startModel
     private var slowSince = 0L
     private var delegate = Delegate.GPU
     private var configStartedAt = 0L

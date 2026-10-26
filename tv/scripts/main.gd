@@ -5,6 +5,9 @@ const AVATAR_PATH := "res://avatars/avatar.glb"
 const RECORDING_PATH := "res://recordings/sample.mpose"
 ## Fall back to the recording when no live packet has arrived for this long.
 const LIVE_TIMEOUT_MS := 2000
+## The last ~10 s of live data, saved for offline debugging (pull with adb run-as).
+const CAPTURE_PATH := "user://live.mpose"
+const CAPTURE_INTERVAL_MS := 5000
 
 ## Move like a mirror image: raise your right hand and the avatar's hand on that side goes up.
 @export var mirror := true
@@ -30,6 +33,7 @@ var _status := ""
 var _using_live := false
 var _hud: Label
 var _last_live_time := -LIVE_TIMEOUT_MS
+var _next_capture_ms := 0
 
 
 func _ready() -> void:
@@ -67,6 +71,9 @@ func _process(delta: float) -> void:
 		_receiver.poll()
 
 	var live := Time.get_ticks_msec() - _last_live_time < LIVE_TIMEOUT_MS
+	if live and Time.get_ticks_msec() >= _next_capture_ms:
+		_next_capture_ms = Time.get_ticks_msec() + CAPTURE_INTERVAL_MS
+		_receiver.save_recent(CAPTURE_PATH)
 	if live != _using_live:
 		_using_live = live
 		_status = "Live från telefon" if live else "Ingen live-data, visar inspelning"

@@ -93,7 +93,10 @@ class MainActivity : AppCompatActivity(), PoseTracker.Listener {
         findViewById<Button>(R.id.manual_connect).setOnClickListener { showManualConnectDialog() }
 
         analysisExecutor = Executors.newSingleThreadExecutor()
-        tracker = PoseTracker(applicationContext, this)
+        // For comparing models: adb shell am start -n <package>/.MainActivity --es model lite
+        val lite = intent.getStringExtra("model") == "lite"
+        val startModel = if (lite) PoseTracker.Model.LITE else PoseTracker.Model.FULL
+        tracker = PoseTracker(applicationContext, this, startModel)
         analysisExecutor.execute { tracker.start() }
 
         sampler = FixedRateSampler(SEND_RATE_HZ) { result ->

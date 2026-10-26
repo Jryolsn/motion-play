@@ -89,8 +89,10 @@ const POLES := [
 	["LeftUpperArm", LEFT_SHOULDER, LEFT_ELBOW, LEFT_WRIST, -1.0],
 	["RightUpperArm", RIGHT_SHOULDER, RIGHT_ELBOW, RIGHT_WRIST, -1.0],
 ]
-## Below this bend (meters off the straight line) the limb is too straight to tell its twist.
-const MIN_BEND := 0.03
+## Bend (joint offset from the straight line, relative to upper limb length) below which the
+## landmarks cannot tell the twist, and above which they are trusted fully.
+const MIN_BEND := 0.08
+const FULL_BEND := 0.25
 const LEG_BONES := [
 	"LeftUpperLeg", "LeftLowerLeg", "LeftFoot", "RightUpperLeg", "RightLowerLeg", "RightFoot"
 ]
@@ -234,7 +236,10 @@ func apply(landmarks: PackedVector3Array, visibility: PackedFloat32Array) -> voi
 			_aim(limb[0], limb[1], _average(lm, limb[2]), _average(lm, limb[3]))
 			for pole in POLES:
 				if pole[0] == limb[0] and _visible(visibility, pole.slice(1, 4)):
-					_twist_to_pole(pole[0], lm[pole[1]], lm[pole[2]], lm[pole[3]])
+					var turn := hips_turn if pole[4] > 0.0 else chest_turn
+					_twist_to_pole(
+						pole[0], lm[pole[1]], lm[pole[2]], lm[pole[3]], turn * _body_rest.z * pole[4]
+					)
 
 	for side in [
 		["Left", LEFT_WRIST, LEFT_INDEX, LEFT_PINKY], ["Right", RIGHT_WRIST, RIGHT_INDEX, RIGHT_PINKY]
@@ -271,14 +276,23 @@ func _aim(bone_name: String, child_name: String, from: Vector3, to: Vector3) -> 
 
 
 ## Turns an upper limb around its own axis so the joint below bends the way the landmarks do.
-func _twist_to_pole(bone_name: String, start: Vector3, middle: Vector3, end: Vector3) -> void:
+## Nearly straight limbs fall back to `fallback` (knees forward, elbows back), since noise
+## would otherwise spin them.
+func _twist_to_pole(
+	bone_name: String, start: Vector3, middle: Vector3, end: Vector3, fallback: Vector3
+) -> void:
 	var idx: int = _bones.get(bone_name, -1)
 	if idx < 0 or not _pole_local.has(bone_name):
 		return
 	var axis := (middle - start).normalized()
-	var target := middle - (start + end) * 0.5
-	target -= axis * target.dot(axis)
-	if target.length() < MIN_BEND:
+	var bend := middle - (start + end) * 0.5
+	bend -= axis * bend.dot(axis)
+	var weight := bend_weight(start, middle, end)
+	var target := fallback - axis * fallback.dot(axis)
+	target = target.normalized() * (1.0 - weight)
+	if weight > 0.0:
+		target += bend.normalized() * weight
+	if target.is_zero_approx():
 		return
 	var parent := _parent_rotation(idx)
 	var rotation := parent * skeleton.get_bone_pose_rotation(idx)
@@ -288,6 +302,17 @@ func _twist_to_pole(bone_name: String, start: Vector3, middle: Vector3, end: Vec
 		return
 	var twist := Quaternion(axis, current.signed_angle_to(target.normalized(), axis))
 	skeleton.set_bone_pose_rotation(idx, (parent.inverse() * twist * rotation).normalized())
+
+
+## How much to trust the landmark bend for the twist: 0 when straight, 1 when clearly bent.
+static func bend_weight(start: Vector3, middle: Vector3, end: Vector3) -> float:
+	var length := (middle - start).length()
+	if length <= 0.0:
+		return 0.0
+	var axis := (middle - start) / length
+	var bend := middle - (start + end) * 0.5
+	bend -= axis * bend.dot(axis)
+	return clampf((bend.length() / length - MIN_BEND) / (FULL_BEND - MIN_BEND), 0.0, 1.0)
 
 
 ## The joint's current pointing direction (knee forward, elbow back) in skeleton space.

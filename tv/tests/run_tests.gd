@@ -154,7 +154,7 @@ func _check_poles(retargeter: PoseRetargeter, lm: PackedVector3Array, frame: int
 		var axis := (middle - start).normalized()
 		var expected := middle - (start + end) * 0.5
 		expected -= axis * expected.dot(axis)
-		if expected.length() < PoseRetargeter.MIN_BEND:
+		if PoseRetargeter.bend_weight(start, middle, end) < 1.0:
 			continue
 		var actual := retargeter.pole_direction(pole[0])
 		actual = (actual - axis * actual.dot(axis)).normalized()

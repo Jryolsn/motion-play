@@ -14,6 +14,8 @@ const GAMES := [
 	"res://games/jump_logs/jump_logs.gd",
 ]
 const PREFS_PATH := MotionGame.PREFS_PATH
+const BANNER_S := 2.5
+const BANNER_FADE_S := 0.5
 
 ## Emitted once each time the player's feet leave the floor by settings.jump_threshold.
 signal jumped
@@ -78,6 +80,10 @@ var _game: MotionGame
 var camera: Camera3D
 var _skeleton: Skeleton3D
 var _game_index := 0
+## Big game name in the middle of the screen after switching, and how long it stays.
+var _banner: Label
+var _banner_left := 0.0
+var _show_hud := true
 var _default_settings: BodyMotionSettings
 # Per player hand (left, right): smoothed finger bends blended like the body points.
 var _finger_filters := [OneEuroFilter.new(4.0, 1.0), OneEuroFilter.new(4.0, 1.0)]
@@ -120,6 +126,7 @@ func _ready() -> void:
 	avatar.rotate_y(-atan2(forward.x, forward.z))
 	var prefs := ConfigFile.new()
 	prefs.load(PREFS_PATH)
+	_show_hud = prefs.get_value("game", "hud", true)
 	start_game(prefs.get_value("game", "index", 0))
 
 
@@ -153,8 +160,10 @@ func _process(delta: float) -> void:
 		else _framing.text() if _using_live else "Starta Motion Play på telefonen för att spela"
 
 	var source := "Live" if _using_live else "Inspelning"
-	_hud.visible = _game == null or _game.show_debug_hud
-	_hud.text = "%s · %d fps%s%s%s\n%s (◀ ▶ byter spel, OK startar om)" % [
+	_hud.visible = _show_hud and (_game == null or _game.show_debug_hud)
+	_banner_left = maxf(_banner_left - delta, 0.0)
+	_banner.modulate.a = clampf(_banner_left / BANNER_FADE_S, 0.0, 1.0)
+	_hud.text = "%s · %d fps%s%s%s\n%s (◀ ▶ byter spel, OK startar om, ▲ ▼ döljer info)" % [
 		source, Engine.get_frames_per_second(), _packet_stats(), _placement_stats(),
 		"\n" + _status if _status else "", _game.title if _game != null else "Fri lek"
 	]
@@ -165,6 +174,9 @@ func _unhandled_input(event: InputEvent) -> void:
 		start_game(_game_index + 1)
 	elif event.is_action_pressed("ui_left"):
 		start_game(_game_index - 1)
+	elif event.is_action_pressed("ui_up") or event.is_action_pressed("ui_down"):
+		_show_hud = not _show_hud
+		_save_pref("hud", _show_hud)
 	elif event.is_action_pressed("ui_accept"):
 		recenter()
 		if _game != null:
@@ -186,9 +198,15 @@ func start_game(index: int) -> void:
 		_game.stage = self
 		add_child(_game)
 	recenter()
+	_banner.text = "◀  %s  ▶" % (_game.title if _game != null else "Fri lek")
+	_banner_left = BANNER_S
+	_save_pref("index", _game_index)
+
+
+func _save_pref(key: String, value: Variant) -> void:
 	var prefs := ConfigFile.new()
 	prefs.load(PREFS_PATH)
-	prefs.set_value("game", "index", _game_index)
+	prefs.set_value("game", key, value)
 	prefs.save(PREFS_PATH)
 
 
@@ -406,6 +424,16 @@ func _build_stage() -> void:
 	_framing_label.add_theme_constant_override("outline_size", 12)
 	_framing_label.add_theme_color_override("font_outline_color", Color.BLACK)
 	layer.add_child(_framing_label)
+	_banner = Label.new()
+	_banner.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+	_banner.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_banner.grow_vertical = Control.GROW_DIRECTION_BOTH
+	_banner.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_banner.add_theme_font_size_override("font_size", 80)
+	_banner.add_theme_constant_override("outline_size", 16)
+	_banner.add_theme_color_override("font_outline_color", Color.BLACK)
+	_banner.modulate.a = 0.0
+	layer.add_child(_banner)
 	add_child(layer)
 
 

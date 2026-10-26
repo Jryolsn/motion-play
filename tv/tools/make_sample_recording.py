@@ -2,7 +2,8 @@
 """Writes a synthetic pose recording so the TV app can be tested without a phone.
 
 The motion (arm raises, squat, torso twist with reach, then steps sideways, forward and a
-jump) is generated, not captured. Image landmarks come from a pinhole camera in portrait.
+jump) is generated, not captured. Both hands open and close into fists throughout, and the
+right hand points during the twist. Image landmarks come from a pinhole camera in portrait.
 Output format: docs/pose-protocol.md.
 """
 import math
@@ -14,6 +15,7 @@ SECONDS = 18
 MAGIC = b"MPOS"
 VERSION = 1
 FLAG_IMAGE_LANDMARKS = 1
+FLAG_HANDS = 2
 # Portrait phone camera at hip height, the player 2.5 m away.
 ASPECT = 9 / 16
 CAMERA_FOV = 65.0
@@ -115,6 +117,44 @@ def placement_at(t):
     return side, lift, forward
 
 
+def rot_x(p, angle):
+    c, s = math.cos(angle), math.sin(angle)
+    return (p[0], p[1] * c - p[2] * s, p[1] * s + p[2] * c)
+
+
+# Knuckle (or thumb base) positions of a left hand, palm towards the camera, fingers up.
+FINGER_BASES = [v(-0.03, 0.02, 0.01), v(-0.025, 0.09, 0), v(-0.008, 0.095, 0),
+                v(0.008, 0.09, 0), v(0.022, 0.08, 0)]
+FINGER_LENGTHS = [[0.035, 0.03, 0.025]] + [[0.04, 0.025, 0.02]] * 4
+
+
+def hand_at(t, left):
+    """21 hand landmarks (MediaPipe order, Y up) for an opening and closing hand."""
+    grip = 0.5 - 0.5 * math.cos(2 * math.pi * t / 3.0)
+    pointing = not left and 8.5 < t < 11.5
+    points = [v(0, 0, 0)]
+    for f in range(5):
+        curl = grip * (0.5 if f == 0 else 1.0)
+        if pointing and f == 1:
+            curl = 0.0
+        angles = [0.0, 0.7 * curl, 0.5 * curl] if f == 0 else [1.4 * curl, 1.6 * curl, 0.8 * curl]
+        point = FINGER_BASES[f]
+        points.append(point)
+        # Fingers curl towards the palm (+z) around the x axis; the thumb is tilted inwards.
+        direction = v(0, 1, 0)
+        total = 0.0
+        for k in range(3):
+            total += angles[k]
+            step = rot_x(direction, total)
+            if f == 0:
+                step = (-step[1] * 0.7, step[1] * 0.7, step[2])
+            point = add(point, scale(step, FINGER_LENGTHS[f][k]))
+            points.append(point)
+    if not left:
+        points = [(-x, y, z) for x, y, z in points]
+    return points
+
+
 def project(lm, t):
     """Image landmarks, normalized to the frame, for the body standing on the floor."""
     side, lift, forward = placement_at(t)
@@ -129,14 +169,19 @@ def project(lm, t):
     return out
 
 
-def packet(seq, t_ms, lm, image):
-    out = MAGIC + struct.pack("<BBHII", VERSION, FLAG_IMAGE_LANDMARKS, len(lm), seq, t_ms)
+def packet(seq, t_ms, lm, image, hands):
+    flags = FLAG_IMAGE_LANDMARKS | FLAG_HANDS
+    out = MAGIC + struct.pack("<BBHII", VERSION, flags, len(lm), seq, t_ms)
     # MediaPipe world landmarks: y points down, smaller z is closer to the camera.
     for x, y, z in lm:
         out += struct.pack("<ffff", x, -y, -z, 0.99)
     out += struct.pack("<f", ASPECT)
     for x, y in image:
         out += struct.pack("<ff", x, y)
+    for hand in hands:
+        out += struct.pack("<f", 1.0)
+        for x, y, z in hand:
+            out += struct.pack("<fff", x, -y, -z)
     return out
 
 
@@ -145,7 +190,8 @@ def main(path):
         for n in range(FPS * SECONDS):
             t = n / FPS
             lm = pose_at(t)
-            f.write(packet(n, round(t * 1000), lm, project(lm, t)))
+            hands = [hand_at(t, True), hand_at(t, False)]
+            f.write(packet(n, round(t * 1000), lm, project(lm, t), hands))
 
 
 if __name__ == "__main__":

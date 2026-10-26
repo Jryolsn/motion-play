@@ -8,9 +8,11 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Size
 import android.view.WindowManager
@@ -65,6 +67,12 @@ class MainActivity : AppCompatActivity(), PoseTracker.Listener, SensorEventListe
     @Volatile private var errorMessage: String? = null
     @Volatile private var connectionStatus = ""
     @Volatile private var handsEnabled = true
+    private val handThrottle = HandThrottle()
+    private var handFrame = 0L
+    // Lazy so the API 29 listener class is only loaded on devices that have it.
+    private val thermalListener by lazy {
+        PowerManager.OnThermalStatusChangedListener { status -> handThrottle.heat = HandThrottle.heatFor(status) }
+    }
     @Volatile private var lastPose: List<NormalizedLandmark>? = null
 
     private val requestCameraPermission =
@@ -84,6 +92,7 @@ class MainActivity : AppCompatActivity(), PoseTracker.Listener, SensorEventListe
                 handsLabel(),
                 connectionStatus,
             )
+            handThrottle.update(cameraRate.perSecond(), poseRate.perSecond(), SystemClock.uptimeMillis())
             guideText.text = getString(guideMessage())
             uiHandler.postDelayed(this, STATS_INTERVAL_MS)
         }
@@ -158,6 +167,9 @@ class MainActivity : AppCompatActivity(), PoseTracker.Listener, SensorEventListe
     override fun onResume() {
         super.onResume()
         uiHandler.post(statsUpdater)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            getSystemService(PowerManager::class.java).addThermalStatusListener(mainExecutor, thermalListener)
+        }
         // Gravity is the filtered accelerometer; fall back to the raw one where it is missing.
         val sensor = sensorManager.getDefaultSensor(Sensor.TYPE_GRAVITY)
             ?: sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
@@ -166,6 +178,9 @@ class MainActivity : AppCompatActivity(), PoseTracker.Listener, SensorEventListe
 
     override fun onPause() {
         uiHandler.removeCallbacks(statsUpdater)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            getSystemService(PowerManager::class.java).removeThermalStatusListener(thermalListener)
+        }
         sensorManager.unregisterListener(this)
         super.onPause()
     }
@@ -225,7 +240,8 @@ class MainActivity : AppCompatActivity(), PoseTracker.Listener, SensorEventListe
         val rotation = image.imageInfo.rotationDegrees
         val source = image.use { it.toBitmap() }
         tracker.detect(toUprightBitmap(source, rotation))
-        if (handsEnabled) {
+        // The throttle skips frames when the pose falls behind and pauses hands on a hot phone.
+        if (handsEnabled && handThrottle.shouldRun(handFrame++)) {
             handTracker.detect(source, rotation, lastPose)
             overlay.setCrops(handTracker.crops, handTracker.found)
         }
@@ -248,8 +264,11 @@ class MainActivity : AppCompatActivity(), PoseTracker.Listener, SensorEventListe
 
     private fun handsLabel(): String {
         if (!handsEnabled) return getString(R.string.hands_stats_off)
+        val interval = handThrottle.interval
+        if (interval == 0) return getString(R.string.hands_stats_hot)
         val found = handTracker.found
-        return getString(R.string.hands_stats, handTracker.rate.perSecond(), found.count { it })
+        val label = getString(R.string.hands_stats, handTracker.rate.perSecond(), found.count { it })
+        return if (interval > 1) getString(R.string.hands_stats_every, label, interval) else label
     }
 
     override fun onPose(result: PoseLandmarkerResult, imageWidth: Int, imageHeight: Int, latencyMs: Long) {

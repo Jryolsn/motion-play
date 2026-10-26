@@ -312,7 +312,8 @@ class MainActivity : AppCompatActivity(), PoseTracker.Listener, SensorEventListe
             else -> Unit
         }
         return when (framing) {
-            PlacementCheck.Framing.OK -> R.string.guide_ready
+            // Only "ready" once there is a TV to play on.
+            PlacementCheck.Framing.OK -> if (udpSender != null) R.string.guide_ready else R.string.tv_searching
             PlacementCheck.Framing.NO_PLAYER -> R.string.guide_no_player
             PlacementCheck.Framing.MOVE_BACK -> R.string.guide_move_back
             PlacementCheck.Framing.SHOW_FEET -> R.string.guide_show_feet

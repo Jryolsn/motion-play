@@ -11,6 +11,7 @@ const CAPTURE_INTERVAL_MS := 5000
 ## Games picked with left/right on the remote. "" is free play with just the avatar.
 const GAMES := [
 	"", "res://games/copy_pose/copy_pose.gd", "res://games/catch_stars/catch_stars.gd",
+	"res://games/jump_logs/jump_logs.gd",
 ]
 const PREFS_PATH := MotionGame.PREFS_PATH
 

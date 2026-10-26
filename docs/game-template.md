@@ -41,3 +41,7 @@ Turn off the framing hints with `show_framing_hints = false` in `motion`, and th
 ## Best scores
 
 `best_score()` and `save_best(score)` keep one record per game title in `user://prefs.cfg`.
+
+## Example: Hoppa över stockarna
+
+`tv/games/jump_logs/`: logs roll along the floor towards the avatar and the player jumps over them. Three misses end the round and the logs speed up as you go. Shows `_game_jump()`, `stage.player_offset.y` and 3D objects added to the stage. Rules in `JumpRound`.

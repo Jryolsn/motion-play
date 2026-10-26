@@ -60,11 +60,12 @@ jobs:
       - run: tools/fetch_assets.sh
       - name: Import assets
         run: godot --headless --path . --import
-      # Godot can exit 0 when a script fails to parse, so the summary line must be there too.
+      # Godot can exit 0 or skip tests when a script fails to parse, so check the log too.
       - name: Test
         run: |
           godot --headless --path . --script res://tests/run_tests.gd 2>&1 | tee "$RUNNER_TEMP/tests.log"
           grep -q "Tests done, 0 failure" "$RUNNER_TEMP/tests.log"
+          if grep -E "SCRIPT ERROR|Parse Error" "$RUNNER_TEMP/tests.log"; then exit 1; fi
 
       - name: Export APK
         env:

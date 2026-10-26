@@ -21,7 +21,7 @@ static func segment_angles(points: PackedVector3Array, visibility := PackedFloat
 		var to: Vector3 = points[seg[1]]
 		var d := to - from
 		var flat := Vector2(d.x, d.y)
-		var hidden := visibility.size() > seg[1] and (
+		var hidden: bool = visibility.size() > seg[1] and (
 			visibility[seg[0]] < MIN_VISIBILITY or visibility[seg[1]] < MIN_VISIBILITY
 		)
 		if hidden or d.length() < 0.001 or flat.length() < d.length() * MIN_FRONT_SHARE:

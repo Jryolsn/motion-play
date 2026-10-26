@@ -58,3 +58,20 @@ static func run(check: Callable) -> void:
 	for i in 70:
 		stars.update(1.0, PackedVector2Array())
 	check.call(stars.state == StarRound.State.DONE and stars.stars.is_empty(), "the round ends after a minute")
+
+	var jumps := JumpRound.new(3)
+	var results := []
+	# Standing still: every log hits until the lives run out.
+	for i in 400:
+		var r := jumps.update(0.05, false)
+		if r != "":
+			results.append(r)
+		if jumps.state == JumpRound.State.DONE:
+			break
+	check.call(jumps.state == JumpRound.State.DONE and jumps.score == 0, "standing still loses all lives")
+	check.call(results.count("hit") == JumpRound.LIVES, "one hit per log (%s)" % [results])
+	jumps = JumpRound.new(3)
+	for i in 400:
+		jumps.update(0.05, true)
+	check.call(jumps.lives == JumpRound.LIVES and jumps.score > 3, "jumping clears the logs (%d)" % jumps.score)
+	check.call(jumps.speed > JumpRound.START_SPEED, "logs speed up")

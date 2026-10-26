@@ -1,0 +1,44 @@
+extends RefCounted
+## Game template checks, run from run_tests.gd.
+
+const Main := preload("res://scripts/main.gd")
+
+
+static func run(check: Callable) -> void:
+	for path in Main.GAMES:
+		if path == "":
+			continue
+		var game := (load(path) as GDScript).new() as MotionGame
+		check.call(game != null and game.title != "", "%s is a MotionGame with a title" % path)
+		if game != null:
+			game.free()
+
+	for pose in CopyPoseRound.POSES:
+		var target: Array = pose["angles"]
+		var points := PoseMatcher.points_for(target)
+		var err := PoseMatcher.error(points, PackedFloat32Array(), target)
+		check.call(err < 1.0, "%s matches itself (%.1f)" % [pose["name"], err])
+	var up := PoseMatcher.points_for([90, 90, 90, 90])
+	check.call(
+		PoseMatcher.error(up, PackedFloat32Array(), [180, 180, 0, 0]) > 80.0,
+		"arms up does not match arms out"
+	)
+	# Arms pointing at the camera can't be judged and are skipped.
+	var forward := up.duplicate()
+	for i in [13, 14, 15, 16]:
+		forward[i] = forward[11 if i % 2 == 1 else 12] + Vector3(0, 0, 0.3 * (1 + int(i > 14)))
+	check.call(
+		PoseMatcher.error(forward, PackedFloat32Array(), [90, 90, 90, 90]) == 180.0,
+		"no visible segment gives the worst error"
+	)
+
+	var game_round := CopyPoseRound.new(1)
+	var first := game_round.pose
+	check.call(game_round.update(0.0, 0.3) == "", "holding starts")
+	check.call(game_round.update(0.0, 0.4) == "scored", "holding long enough scores")
+	check.call(game_round.score == 1 and game_round.pose != first and game_round.count == 2, "next pose after a score")
+	check.call(game_round.update(90.0, 1.0, true) == "" and game_round.time_left == CopyPoseRound.POSE_TIME, "paused keeps the clock")
+	check.call(game_round.update(90.0, CopyPoseRound.POSE_TIME + 0.1) == "missed", "time out misses the pose")
+	for i in CopyPoseRound.ROUND_POSES:
+		game_round.update(90.0, CopyPoseRound.POSE_TIME + 0.1)
+	check.call(game_round.state == CopyPoseRound.State.DONE and game_round.score == 1, "round ends after its poses")

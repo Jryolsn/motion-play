@@ -9,8 +9,10 @@ const LIVE_TIMEOUT_MS := 2000
 const CAPTURE_PATH := "user://live.mpose"
 const CAPTURE_INTERVAL_MS := 5000
 ## Games picked with left/right on the remote. "" is free play with just the avatar.
-const GAMES := ["", "res://games/copy_pose/copy_pose.gd"]
-const PREFS_PATH := "user://prefs.cfg"
+const GAMES := [
+	"", "res://games/copy_pose/copy_pose.gd", "res://games/catch_stars/catch_stars.gd",
+]
+const PREFS_PATH := MotionGame.PREFS_PATH
 
 ## Emitted once each time the player's feet leave the floor by settings.jump_threshold.
 signal jumped
@@ -71,6 +73,9 @@ var _framing_label: Label
 var _last_live_time := -LIVE_TIMEOUT_MS
 var _next_capture_ms := 0
 var _game: MotionGame
+## The TV view, for games that place things on screen.
+var camera: Camera3D
+var _skeleton: Skeleton3D
 var _game_index := 0
 var _default_settings: BodyMotionSettings
 # Per player hand (left, right): smoothed finger bends blended like the body points.
@@ -105,6 +110,7 @@ func _ready() -> void:
 	if skeleton == null:
 		_status = "Avataren har inget skelett"
 		return
+	_skeleton = skeleton
 	_retargeter = PoseRetargeter.new(skeleton)
 	if not _retargeter.is_valid():
 		_status = "Ben saknas: %s" % ", ".join(_retargeter.missing_bones())
@@ -183,6 +189,22 @@ func start_game(index: int) -> void:
 	prefs.load(PREFS_PATH)
 	prefs.set_value("game", "index", _game_index)
 	prefs.save(PREFS_PATH)
+
+
+## Where the avatar's left and right hands are on screen, as a share of the viewport size
+## (0..1, y down). Empty without an avatar.
+func hand_screen_positions() -> PackedVector2Array:
+	var out := PackedVector2Array()
+	if _skeleton == null:
+		return out
+	var size := get_viewport().get_visible_rect().size
+	for bone_name in ["LeftHand", "RightHand"]:
+		var bone := PoseRetargeter.find_bone(_skeleton, bone_name)
+		if bone < 0:
+			continue
+		var world := _skeleton.global_transform * _skeleton.get_bone_global_pose(bone).origin
+		out.append(camera.unproject_position(world) / size)
+	return out
 
 
 ## False while the framing hints ask the player to move. True while the recording plays.
@@ -343,7 +365,7 @@ func _blended_points() -> PackedVector3Array:
 
 
 func _build_stage() -> void:
-	var camera := Camera3D.new()
+	camera = Camera3D.new()
 	camera.fov = 40.0
 	add_child(camera)
 	camera.look_at_from_position(Vector3(0, 1.0, 3.6), Vector3(0, 0.85, 0))

@@ -6,6 +6,9 @@ extends Node
 ## The stage owns tracking, the avatar and the frame guide. A game listens to the stage's
 ## signals and draws its own UI on `ui`. Override the _game_* methods; all are optional.
 
+## Shared with main.gd: the chosen game and best scores.
+const PREFS_PATH := "user://prefs.cfg"
+
 ## Shown in the game list on the TV.
 var title := "Spel"
 ## Which body movements the game uses (and show_framing_hints). null keeps the stage's
@@ -53,6 +56,24 @@ func _game_restart() -> void:
 	for child in ui.get_children():
 		child.queue_free()
 	_game_start()
+
+
+## The best score saved for this game, 0 if none.
+func best_score() -> int:
+	var prefs := ConfigFile.new()
+	prefs.load(PREFS_PATH)
+	return prefs.get_value("best", title, 0)
+
+
+## Saves the score if it beats the best for this game. Returns true on a new record.
+func save_best(score: int) -> bool:
+	var prefs := ConfigFile.new()
+	prefs.load(PREFS_PATH)
+	if score <= prefs.get_value("best", title, 0):
+		return false
+	prefs.set_value("best", title, score)
+	prefs.save(PREFS_PATH)
+	return true
 
 
 ## False while the stage asks the player to move into view; pause timers on it. True while

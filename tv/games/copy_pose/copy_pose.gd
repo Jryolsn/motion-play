@@ -18,6 +18,7 @@ var _record := false
 
 func _init() -> void:
 	title = "Härma posen"
+	instructions = "Gör samma pose som gubben med armarna\noch håll kvar tills den blir grön"
 	motion = preload("res://games/copy_pose/motion.tres")
 
 

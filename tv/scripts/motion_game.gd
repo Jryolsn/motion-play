@@ -9,6 +9,8 @@ extends Node
 ## Shared with main.gd: the chosen game and best scores.
 const PREFS_PATH := "user://prefs.cfg"
 
+const INTRO_S := 4.0
+
 ## Shown in the game list on the TV.
 var title := "Spel"
 ## Which body movements the game uses (and show_framing_hints). null keeps the stage's
@@ -16,6 +18,8 @@ var title := "Spel"
 var motion: BodyMotionSettings
 ## Off hides the fps and packet stats in the corner.
 var show_debug_hud := true
+## How to play, shown big when the game starts and faded out after INTRO_S.
+var instructions := ""
 
 ## The stage (main.gd). Set before the game enters the tree.
 var stage
@@ -34,6 +38,30 @@ func _ready() -> void:
 	stage.pose_updated.connect(_game_pose)
 	stage.jumped.connect(_game_jump)
 	_game_start()
+	if instructions != "":
+		_show_intro()
+
+
+func _show_intro() -> void:
+	var label := Label.new()
+	label.text = instructions
+	label.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+	label.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	label.grow_vertical = Control.GROW_DIRECTION_BOTH
+	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	label.add_theme_font_size_override("font_size", 52)
+	label.add_theme_constant_override("outline_size", 14)
+	label.add_theme_color_override("font_outline_color", Color.BLACK)
+	# Below the stage's game name banner, which also sits in the middle.
+	label.offset_top += 180
+	label.offset_bottom += 180
+	ui.add_child(label)
+	if not label.is_inside_tree():
+		return
+	var tween := label.create_tween()
+	tween.tween_interval(INTRO_S)
+	tween.tween_property(label, "modulate:a", 0.0, 0.5)
+	tween.tween_callback(label.queue_free)
 
 
 ## Called once the UI exists.

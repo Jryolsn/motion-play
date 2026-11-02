@@ -26,6 +26,7 @@ var _speed_back: ColorRect
 var _speed_fill: ColorRect
 var _red: ColorRect
 var _panel: ColorRect
+var _figure: Control
 var _flash_left := 0.0
 var _red_left := 0.0
 var _move_left := {}
@@ -73,6 +74,14 @@ func _init() -> void:
 		_moves[move] = l
 		_move_left[move] = 0.0
 		x += 150.0
+	_figure = preload("res://games/runner/runner_body_figure.gd").new()
+	_figure.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
+	_figure.offset_left = -220
+	_figure.offset_top = -300
+	_figure.offset_right = -40
+	_figure.offset_bottom = -40
+	_figure.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_figure)
 	_speed_back = ColorRect.new()
 	_speed_back.color = Color(0, 0, 0, 0.45)
 	_speed_back.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
@@ -108,6 +117,11 @@ func _label(size: int, at: Vector2, preset := Control.PRESET_TOP_LEFT) -> Label:
 	l.offset_bottom += at.y
 	add_child(l)
 	return l
+
+
+## The player's latest pose for the stick figure.
+func set_pose(points: PackedVector3Array) -> void:
+	_figure.points = points
 
 
 ## A big word that pops up and fades.
@@ -167,10 +181,12 @@ func show_state(course: RunnerCourse, phase: int, phase_time: float, source: Str
 
 	var sf := course.speed_factor()
 	_speed_fill.size.x = 632.0 * sf
-	_speed_fill.color = Color(0.3, 0.9, 0.4).lerp(RED, sf)
+	_speed_fill.color = Color(0.3, 0.9, 0.4).lerp(GOLD, sf * 2.0) if sf < 0.5 else GOLD.lerp(RED, sf * 2.0 - 1.0)
 	_speed_back.visible = running
 
 	var body := source == "body"
+	_figure.visible = body
+	_figure.color = Color(1, 1, 0.4) if course.ducking or gestures.in_air else Color(0.5, 1.0, 0.6)
 	_lanes.visible = body or source == "keys"
 	_lanes.text = ["◀ ●   ▶", "◀  ●  ▶", "◀   ● ▶"][course.lane_target + 1]
 	for move in _moves:

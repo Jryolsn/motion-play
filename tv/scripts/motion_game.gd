@@ -20,6 +20,9 @@ var motion: BodyMotionSettings
 var show_debug_hud := true
 ## How to play, shown big when the game starts and faded out after INTRO_S.
 var instructions := ""
+## True hides the avatar and the stage's floor and camera, for games with their own world
+## and camera (such as first-person games). The stage puts them back when the game ends.
+var hide_stage := false
 
 ## The stage (main.gd). Set before the game enters the tree.
 var stage

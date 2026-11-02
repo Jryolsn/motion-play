@@ -1,0 +1,259 @@
+extends RefCounted
+## Runner checks (course rules, autopilot, body gestures), run from run_tests.gd.
+
+const K := RunnerCourse.Kind
+
+
+static func run(check: Callable) -> void:
+	_test_autopilot(check)
+	_test_standing_still(check)
+	_test_obstacles(check)
+	_test_pickups(check)
+	_test_speed(check)
+	_test_gestures(check)
+
+
+## A course with nothing on it except what the test adds.
+static func _empty_course() -> RunnerCourse:
+	var course := RunnerCourse.new(1)
+	course.things.clear()
+	course._next_row_at = 1e9
+	return course
+
+
+static func _run_for(course: RunnerCourse, seconds: float, controls: RunnerControls) -> void:
+	for i in int(seconds * 30.0):
+		course.update(1.0 / 30.0, controls)
+		controls.consume()
+
+
+static func _test_autopilot(check: Callable) -> void:
+	for seed_value in [1, 2, 3, 4]:
+		var course := RunnerCourse.new(seed_value)
+		var pilot := RunnerAutopilot.new()
+		var kinds := {}
+		for i in 30 * 150:
+			course.update(1.0 / 30.0, pilot.update(course, 1.0 / 30.0))
+			for thing in course.things:
+				kinds[thing.kind] = true
+		check.call(course.hits == 0 and course.state == RunnerCourse.State.PLAYING,
+			"autopilot runs 150 s without a hit (seed %d: %d hits, %.0f m)" % [seed_value, course.hits, course.distance])
+		check.call(course.coins > 30 and course.smashes > 0,
+			"autopilot collects coins and smashes crates (%d coins, %d smashed)" % [course.coins, course.smashes])
+		check.call(kinds.has(K.WALL) and kinds.has(K.BAR) and kinds.has(K.HURDLE) and kinds.has(K.CRATE),
+			"every obstacle kind shows up (seed %d)" % seed_value)
+		check.call(course.difficulty > 0.5, "the course gets harder (%.2f)" % course.difficulty)
+
+
+static func _test_standing_still(check: Callable) -> void:
+	var course := RunnerCourse.new(5)
+	var still := RunnerControls.new()
+	var seconds := 0.0
+	while course.state == RunnerCourse.State.PLAYING and seconds < 300.0:
+		course.update(0.1, still)
+		seconds += 0.1
+	check.call(course.state == RunnerCourse.State.OVER and course.lives == 0,
+		"standing still ends the game (%.0f s)" % seconds)
+	check.call(course.speed >= RunnerCourse.MIN_SPEED.x * RunnerCourse.HIT_SLOWDOWN * 0.9,
+		"the track keeps moving when the player stands still")
+
+
+static func _test_obstacles(check: Callable) -> void:
+	var controls := RunnerControls.new()
+	var course := _empty_course()
+	course._add(K.HURDLE, 0, 5.0, 0.3)
+	_run_for(course, 3.0, controls)
+	check.call(course.hits == 1 and course.lives == RunnerCourse.LIVES - 1, "running into a hurdle costs a life")
+
+	course = _empty_course()
+	course._add(K.HURDLE, 0, course.speed * 0.4, 0.3)
+	controls.jump = true
+	_run_for(course, 3.0, controls)
+	check.call(course.hits == 0, "jumping clears a hurdle")
+
+	course = _empty_course()
+	course._add(K.BAR, 0, 3.0, 0.3)
+	controls.duck = true
+	_run_for(course, 3.0, controls)
+	controls.duck = false
+	check.call(course.hits == 0, "ducking gets under a bar")
+	course = _empty_course()
+	course._add(K.BAR, 0, 3.0, 0.3)
+	controls.jump = true
+	_run_for(course, 3.0, controls)
+	check.call(course.hits == 1, "jumping does not get under a bar")
+
+	course = _empty_course()
+	course._add(K.CRATE, 0, 5.0, 1.0)
+	controls.punch = true
+	course.update(0.01, controls)
+	check.call(course.smashes == 1 and course.events.has("smash"), "a punch smashes the crate ahead")
+	_run_for(course, 3.0, controls)
+	check.call(course.hits == 0, "a smashed crate does not hit")
+	course = _empty_course()
+	course._add(K.CRATE, 0, 5.0, 1.0)
+	controls.jump = true
+	_run_for(course, 3.0, controls)
+	check.call(course.hits == 1, "a crate can't be jumped")
+
+	course = _empty_course()
+	course._add(K.WALL, 0, 10.0, 8.0)
+	controls.lane = 1
+	_run_for(course, 4.0, controls)
+	check.call(course.hits == 0 and course.lane() == 1, "switching lanes avoids a wall")
+	controls.lane = 0
+	course = _empty_course()
+	course._add(K.WALL, 0, 5.0, 8.0)
+	course._add(K.HURDLE, 0, 6.0, 0.3)
+	_run_for(course, 4.0, controls)
+	check.call(course.hits == 1, "a hit makes the player safe for a moment")
+
+
+static func _test_pickups(check: Callable) -> void:
+	var controls := RunnerControls.new()
+	var course := _empty_course()
+	course._add(K.COIN, 0, 4.0, 0.0)
+	course._add(K.COIN, 1, 4.0, 0.0)
+	course._add(K.GEM, 0, 6.0, 0.0)
+	_run_for(course, 3.0, controls)
+	check.call(course.coins == 1 and course.gems == 1, "only pickups in the player's lane are taken")
+	check.call(course.score >= RunnerCourse.COIN_POINTS + RunnerCourse.GEM_POINTS, "pickups score")
+
+	course = _empty_course()
+	var high := course._add(K.COIN, 0, 4.0, 0.0)
+	high.high = true
+	_run_for(course, 3.0, controls)
+	check.call(course.coins == 0, "a floating coin needs a jump")
+
+	course = _empty_course()
+	course.lives = 1
+	course._add(K.HEART, 0, 3.0, 0.0)
+	course._add(K.MAGNET, 0, 5.0, 0.0)
+	course._add(K.COIN, -1, 12.0, 0.0)
+	course._add(K.COIN, 1, 14.0, 0.0)
+	_run_for(course, 4.0, controls)
+	check.call(course.lives == 2, "a heart gives a life")
+	check.call(course.coins == 2 and course.magnet > 0.0, "the magnet pulls in coins from other lanes")
+
+
+static func _test_speed(check: Callable) -> void:
+	var controls := RunnerControls.new()
+	var slow := _empty_course()
+	_run_for(slow, 5.0, controls)
+	controls.run = 1.0
+	var fast := _empty_course()
+	_run_for(fast, 5.0, controls)
+	check.call(fast.speed > slow.speed * 2.5 and fast.distance > slow.distance * 2.0,
+		"running harder goes faster (%.1f vs %.1f m/s)" % [fast.speed, slow.speed])
+	check.call(fast.multiplier > 1 and slow.multiplier == 1, "sprinting raises the multiplier")
+	var d := fast.distance
+	fast.update(1.0, controls, true)
+	check.call(fast.distance == d, "pause stops the track")
+
+
+## A standing body in the stage's game space: y up, origin between the hips.
+static func _standing() -> PackedVector3Array:
+	var p := PackedVector3Array()
+	p.resize(33)
+	p[0] = Vector3(0, 0.62, 0.05)
+	p[11] = Vector3(-0.18, 0.45, 0)
+	p[12] = Vector3(0.18, 0.45, 0)
+	p[13] = Vector3(-0.2, 0.18, 0)
+	p[14] = Vector3(0.2, 0.18, 0)
+	p[15] = Vector3(-0.2, -0.08, 0.03)
+	p[16] = Vector3(0.2, -0.08, 0.03)
+	p[23] = Vector3(-0.1, 0, 0)
+	p[24] = Vector3(0.1, 0, 0)
+	p[25] = Vector3(-0.1, -0.45, 0)
+	p[26] = Vector3(0.1, -0.45, 0)
+	p[27] = Vector3(-0.1, -0.88, 0)
+	p[28] = Vector3(0.1, -0.88, 0)
+	return p
+
+
+static func _lift_knee(points: PackedVector3Array, side: int, amount: float) -> PackedVector3Array:
+	var p := points.duplicate()
+	p[25 + side] += Vector3(0, amount, amount * 0.6)
+	p[27 + side] += Vector3(0, amount, 0)
+	return p
+
+
+static func _test_gestures(check: Callable) -> void:
+	var dt := 1.0 / 30.0
+	var vis := PackedFloat32Array()
+	var stand := _standing()
+	var g := RunnerGestures.new()
+	for i in 30:
+		g.update(stand, vis, Vector3.ZERO, dt)
+		g.controls.consume()
+	check.call(g.controls.run == 0.0 and g.controls.lane == 0 and not g.controls.duck,
+		"standing still is no run, middle lane, no duck")
+
+	# Jogging on the spot: 3 steps per second.
+	var steps := 0
+	for i in 90:
+		var phase := sin(i * dt * PI * 3.0)
+		var p := _lift_knee(stand, 0 if phase > 0 else 1, absf(phase) * 0.25)
+		g.update(p, vis, Vector3.ZERO, dt)
+		steps += int(g.controls.step)
+		check.call(not g.controls.jump and not g.controls.punch and not g.controls.duck or i < 0,
+			"jogging is not a jump, punch or duck")
+		g.controls.consume()
+	check.call(steps >= 8 and absf(g.cadence - 3.0) < 0.5,
+		"steps are counted while jogging (%d steps, %.2f/s)" % [steps, g.cadence])
+	check.call(g.controls.run > 0.6, "jogging fast is a fast run (%.2f)" % g.controls.run)
+	for i in 60:
+		g.update(stand, vis, Vector3.ZERO, dt)
+	check.call(g.controls.run == 0.0, "stopping ends the run")
+
+	g.update(stand, vis, Vector3(0, 0.15, 0), dt)
+	check.call(g.controls.jump, "feet off the floor is a jump")
+	g.controls.consume()
+	g.update(stand, vis, Vector3(0, 0.2, 0), dt)
+	check.call(not g.controls.jump, "one jump per leap")
+	g.update(stand, vis, Vector3.ZERO, dt)
+
+	var squat := stand.duplicate()
+	squat[0].y = 0.4
+	for i in [25, 26]:
+		squat[i] += Vector3(0, 0.15, 0.25)
+	for i in [27, 28]:
+		squat[i].y = -0.5
+	g.update(squat, vis, Vector3.ZERO, dt)
+	check.call(g.controls.duck, "squatting is a duck")
+	g.update(stand, vis, Vector3.ZERO, dt)
+	check.call(not g.controls.duck, "standing up ends the duck")
+
+	# Stepping sideways: offset x is to the player's left, so -x is screen right.
+	g.update(stand, vis, Vector3(-0.3, 0, 0), dt)
+	check.call(g.controls.lane == 1, "a step to the right takes the right lane")
+	g.update(stand, vis, Vector3(-0.2, 0, 0), dt)
+	check.call(g.controls.lane == 1, "the lane holds near the edge")
+	g.update(stand, vis, Vector3(0.32, 0, 0), dt)
+	check.call(g.controls.lane == -1, "a step to the left takes the left lane")
+	g.update(stand, vis, Vector3.ZERO, dt)
+	check.call(g.controls.lane == 0, "back home is the middle lane")
+	var lean := stand.duplicate()
+	for i in [0, 11, 12]:
+		lean[i].x -= 0.13
+	g.update(lean, vis, Vector3.ZERO, dt)
+	check.call(g.controls.lane == -1, "leaning left also changes lane")
+	g.update(stand, vis, Vector3.ZERO, dt)
+
+	g.controls.consume()
+	var punched := false
+	for i in 4:
+		var p := stand.duplicate()
+		var t := (i + 1) / 4.0
+		p[14] = p[14].lerp(Vector3(0.19, 0.45, 0.3), t)
+		p[16] = p[16].lerp(Vector3(0.2, 0.45, 0.6), t)
+		g.update(p, vis, Vector3.ZERO, dt)
+		punched = punched or g.controls.punch
+	check.call(punched, "a fast straight arm is a punch")
+	g.controls.consume()
+	var hold := stand.duplicate()
+	hold[14] = Vector3(0.19, 0.45, 0.3)
+	hold[16] = Vector3(0.2, 0.45, 0.6)
+	for i in 10:
+		g.update(hold, vis, Vector3.ZERO, dt)
+	check.call(not g.controls.punch, "holding the arm out punches only once")

@@ -45,3 +45,14 @@ Turn off the framing hints with `show_framing_hints = false` in `motion`, and th
 ## Example: Hoppa över stockarna
 
 `tv/games/jump_logs/`: logs roll along the floor towards the avatar and the player jumps over them. Three misses end the round and the logs speed up as you go. Shows `_game_jump()`, `stage.player_offset.y` and 3D objects added to the stage. Rules in `JumpRound`.
+
+## Example: Spring! (first-person runner)
+
+`tv/games/runner/`: an endless runner seen through the player's eyes, in the style of classic lane runners. Run on the spot to go faster (step cadence), jump over hurdles, duck under bars, step or lean sideways to change lane and punch crates. Coins, gems, hearts (extra life) and magnets; three lives; best score saved. Shows `hide_stage` (own world and camera, avatar and floor hidden) and `stage.world` (own environment).
+
+- `RunnerCourse`: rules (lanes, obstacles, pickups, speed, difficulty ramp, score). No nodes.
+- `RunnerGestures`: body to controls. Steps are knees passing each other; jump is `player_offset.y`; duck is nose-to-ankle height under 82 % of standing; lane is sideways step plus shoulder lean; punch is a nearly straight arm with a fast wrist.
+- `RunnerAutopilot`: simulated player. Plays the demo when no phone is live and drives the tests (it must finish 150 s without a hit, which also checks that every row can be passed).
+- `runner_view.gd` (3D, camera, effects), `runner_hud.gd`, `RunnerSfx` (synthesized sounds and music).
+- Keyboard on a computer: A/D lane, W/Space jump, S duck, E punch, Shift sprint.
+- `tools/capture_runner.gd` saves screenshots of the demo (see the file for the command).

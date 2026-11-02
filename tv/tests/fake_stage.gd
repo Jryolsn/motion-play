@@ -8,6 +8,16 @@ var settings := BodyMotionSettings.new()
 var body_offset := Vector3.ZERO
 var player_offset := Vector3.ZERO
 var in_view := true
+var live := false
+var world := WorldEnvironment.new()
+
+
+func _init() -> void:
+	add_child(world)
+
+
+func is_live() -> bool:
+	return live
 var hands := PackedVector2Array([Vector2(0.4, 0.4), Vector2(0.6, 0.4)])
 
 

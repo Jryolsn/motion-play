@@ -3,6 +3,7 @@ extends SceneTree
 
 const Main := preload("res://scripts/main.gd")
 const GameTests := preload("res://tests/game_tests.gd")
+const RunnerTests := preload("res://tests/runner_tests.gd")
 
 var _failures := 0
 
@@ -19,6 +20,7 @@ func _initialize() -> void:
 	_test_fingers_reach_landmarks()
 	_test_framing()
 	GameTests.run(_check)
+	RunnerTests.run(_check)
 	GameTests.smoke(_check, root)
 	print("Tests done, %d failure(s)" % _failures)
 	quit(1 if _failures > 0 else 0)

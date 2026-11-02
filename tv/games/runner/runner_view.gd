@@ -1,0 +1,429 @@
+extends Node3D
+## The runner's 3D world seen through the player's eyes: track, scenery, obstacles and
+## pickups from a RunnerCourse, plus the speed effects (FOV, bob, shake, particles).
+## The player stays at z = 0 looking down -z; the world slides past.
+
+const LW := RunnerCourse.LANE_WIDTH
+const EYE := 1.6
+const DUCK_EYE := 0.85
+const FOV_SLOW := 70.0
+const FOV_FAST := 96.0
+const TRACK_LENGTH := 160.0
+## Track texture repeats every this many meters.
+const TILE := 4.0
+const BUILDINGS := 28
+const BUILDING_GAP := 9.0
+const LAMPS := 14
+const LAMP_GAP := 18.0
+
+var environment: Environment
+var camera: Camera3D
+
+var _course: RunnerCourse
+var _things := {}
+var _meshes := {}
+var _track_mat: StandardMaterial3D
+var _buildings: Array[MeshInstance3D] = []
+var _building_at: Array[float] = []
+var _lamps: Array[Node3D] = []
+var _rng := RandomNumberGenerator.new()
+var _bob := 0.0
+var _duck := 0.0
+var _trauma := 0.0
+var _fov := FOV_SLOW
+var _time := 0.0
+var _speed_lines: CPUParticles3D
+
+
+func _init() -> void:
+	_rng.seed = 11
+	_build_environment()
+	_build_track()
+	_build_scenery()
+	_build_meshes()
+	camera = Camera3D.new()
+	camera.fov = FOV_SLOW
+	camera.far = 140.0
+	add_child(camera)
+	_speed_lines = _make_speed_lines()
+	camera.add_child(_speed_lines)
+
+
+func _ready() -> void:
+	camera.make_current()
+
+
+## Starts showing a new course.
+func reset(course: RunnerCourse) -> void:
+	_course = course
+	for node in _things.values():
+		node.queue_free()
+	_things.clear()
+	_trauma = 0.0
+
+
+## Per frame: places everything for the course's state. running drives the effects.
+func show_course(course: RunnerCourse, delta: float, running: bool) -> void:
+	_course = course
+	_time += delta
+	var sf := course.speed_factor() if running else 0.0
+	_place_things(course)
+	_place_scenery(course.distance)
+	_track_mat.uv1_offset.y = -fmod(course.distance / TILE, 1.0)
+
+	# Camera: lane, jump, duck, step bob, roll into lane switches and shake on hits.
+	_duck = move_toward(_duck, 1.0 if course.ducking else 0.0, delta * 7.0)
+	if running:
+		_bob += delta * PI * course.speed / 4.0
+	var bob := sin(_bob) * lerpf(0.03, 0.075, sf) if running else 0.0
+	_trauma = maxf(_trauma - delta * 1.6, 0.0)
+	var shake := _trauma * _trauma
+	var jitter := Vector3(_rng.randf_range(-1, 1), _rng.randf_range(-1, 1), 0) * shake * 0.25
+	camera.position = Vector3(course.player_x * LW, lerpf(EYE, DUCK_EYE, _duck) + course.height + absf(bob), 0) + jitter
+	camera.rotation = Vector3(
+		-0.06 - course.height * 0.05 + _rng.randf_range(-1, 1) * shake * 0.04,
+		0.0,
+		(course.player_x - course.lane_target) * 0.05 + sin(_bob * 0.5) * 0.008 * sf
+	)
+	# Faster feels wider, with a little extra kick while sprinting.
+	_fov = lerpf(_fov, lerpf(FOV_SLOW, FOV_FAST, sf * sf), 1.0 - exp(-delta * 4.0))
+	camera.fov = _fov
+	_speed_lines.emitting = sf > 0.3
+	_speed_lines.speed_scale = 0.6 + sf * 1.4
+	environment.fog_density = lerpf(0.012, 0.018, sf)
+
+
+func on_event(event: String, course: RunnerCourse) -> void:
+	var here := Vector3(course.player_x * LW, 1.0, -2.5)
+	match event:
+		"hit":
+			_trauma = 1.0
+		"smash":
+			_trauma = maxf(_trauma, 0.45)
+			_burst(here + Vector3(0, -0.4, -2.5), Color(0.6, 0.38, 0.18), 28, 7.0)
+		"coin":
+			_burst(here + Vector3(0, 0.1, 0.5), Color(1.0, 0.85, 0.2), 8, 3.0)
+		"gem", "heart", "magnet":
+			_burst(here + Vector3(0, 0.3, 0.5), Color(0.4, 1.0, 0.7), 20, 4.0)
+		"jump":
+			_trauma = maxf(_trauma, 0.1)
+
+
+func _place_things(course: RunnerCourse) -> void:
+	var seen := {}
+	for thing in course.things:
+		if thing.done and (thing.kind >= RunnerCourse.Kind.COIN or thing.smashed):
+			continue
+		var z := course.ahead(thing)
+		if z > TRACK_LENGTH * 0.6:
+			continue
+		seen[thing.id] = true
+		var node: Node3D = _things.get(thing.id)
+		if node == null:
+			node = _make_thing(thing)
+			_things[thing.id] = node
+			add_child(node)
+		node.position = Vector3(thing.lane * LW, 0.0, -z - thing.length * 0.5)
+		if thing.kind >= RunnerCourse.Kind.COIN:
+			node.position.y = 2.2 if thing.high else 1.0
+			node.position.y += sin(_time * 3.0 + thing.id) * 0.08
+			node.rotation.y = _time * 3.0 + thing.id
+	for id in _things.keys():
+		if not seen.has(id):
+			_things[id].queue_free()
+			_things.erase(id)
+
+
+func _make_thing(thing: RunnerCourse.Thing) -> Node3D:
+	var root := Node3D.new()
+	match thing.kind:
+		RunnerCourse.Kind.HURDLE:
+			_part(root, "hurdle_bar", Vector3(0, 0.62, 0))
+			_part(root, "hurdle_leg", Vector3(-0.62, 0.32, 0))
+			_part(root, "hurdle_leg", Vector3(0.62, 0.32, 0))
+		RunnerCourse.Kind.BAR:
+			_part(root, "bar_beam", Vector3(0, 1.3, 0))
+			_part(root, "bar_post", Vector3(-0.72, 0.85, 0))
+			_part(root, "bar_post", Vector3(0.72, 0.85, 0))
+		RunnerCourse.Kind.WALL:
+			var body := _part(root, "wall", Vector3(0, 1.35, 0))
+			body.scale.z = thing.length
+			var stripe := _part(root, "wall_stripe", Vector3(0, 1.9, 0))
+			stripe.scale.z = thing.length * 1.001
+			_part(root, "wall_front", Vector3(0, 1.35, thing.length * 0.5 + 0.01))
+		RunnerCourse.Kind.CRATE:
+			_part(root, "crate", Vector3(0, 0.55, 0))
+		RunnerCourse.Kind.COIN:
+			_part(root, "coin", Vector3.ZERO).rotation.x = PI / 2
+		RunnerCourse.Kind.GEM:
+			_part(root, "gem", Vector3.ZERO)
+		RunnerCourse.Kind.HEART:
+			_part(root, "heart", Vector3(-0.13, 0.08, 0))
+			_part(root, "heart", Vector3(0.13, 0.08, 0))
+			_part(root, "heart_tip", Vector3(0, -0.1, 0)).rotation.z = PI / 4
+		RunnerCourse.Kind.MAGNET:
+			_part(root, "magnet", Vector3.ZERO).rotation.x = PI / 2
+	return root
+
+
+func _part(root: Node3D, mesh_name: String, at: Vector3) -> MeshInstance3D:
+	var mesh := MeshInstance3D.new()
+	mesh.mesh = _meshes[mesh_name]
+	mesh.position = at
+	root.add_child(mesh)
+	return mesh
+
+
+func _place_scenery(distance: float) -> void:
+	for i in _buildings.size():
+		if _building_at[i] - distance < -12.0:
+			_building_at[i] += BUILDINGS * BUILDING_GAP * 0.5
+			_shape_building(_buildings[i])
+		_buildings[i].position.z = -(_building_at[i] - distance)
+	for i in _lamps.size():
+		var at := fmod(i * LAMP_GAP - distance, LAMPS * LAMP_GAP)
+		if at < -12.0:
+			at += LAMPS * LAMP_GAP
+		_lamps[i].position.z = -at
+
+
+func _burst(at: Vector3, color: Color, amount: int, speed: float) -> void:
+	var p := CPUParticles3D.new()
+	var box := BoxMesh.new()
+	box.size = Vector3.ONE * 0.12
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = color
+	mat.emission_enabled = true
+	mat.emission = color * 0.4
+	box.material = mat
+	p.mesh = box
+	p.amount = amount
+	p.one_shot = true
+	p.explosiveness = 1.0
+	p.lifetime = 0.8
+	p.direction = Vector3(0, 1, 0.3)
+	p.spread = 70.0
+	p.initial_velocity_min = speed * 0.5
+	p.initial_velocity_max = speed
+	p.gravity = Vector3(0, -12, 0)
+	p.scale_amount_min = 0.5
+	p.scale_amount_max = 1.4
+	p.position = at
+	add_child(p)
+	p.emitting = true
+	p.finished.connect(p.queue_free)
+
+
+func _make_speed_lines() -> CPUParticles3D:
+	var p := CPUParticles3D.new()
+	var line := BoxMesh.new()
+	line.size = Vector3(0.015, 0.015, 1.6)
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.albedo_color = Color(1, 1, 1, 0.45)
+	line.material = mat
+	p.mesh = line
+	p.amount = 60
+	p.lifetime = 0.45
+	p.local_coords = true
+	p.emission_shape = CPUParticles3D.EMISSION_SHAPE_RING
+	p.emission_ring_axis = Vector3(0, 0, 1)
+	p.emission_ring_radius = 2.4
+	p.emission_ring_inner_radius = 1.2
+	p.emission_ring_height = 0.0
+	p.position = Vector3(0, 0, -9)
+	p.direction = Vector3(0, 0, 1)
+	p.spread = 0.0
+	p.gravity = Vector3.ZERO
+	p.initial_velocity_min = 22.0
+	p.initial_velocity_max = 30.0
+	p.emitting = false
+	return p
+
+
+func _build_environment() -> void:
+	environment = Environment.new()
+	var sky_mat := ProceduralSkyMaterial.new()
+	sky_mat.sky_top_color = Color(0.25, 0.5, 0.95)
+	sky_mat.sky_horizon_color = Color(0.85, 0.75, 0.65)
+	sky_mat.ground_horizon_color = Color(0.85, 0.75, 0.65)
+	sky_mat.ground_bottom_color = Color(0.3, 0.3, 0.3)
+	var sky := Sky.new()
+	sky.sky_material = sky_mat
+	environment.background_mode = Environment.BG_SKY
+	environment.sky = sky
+	environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	environment.ambient_light_color = Color(0.85, 0.85, 0.95)
+	environment.ambient_light_energy = 0.55
+	environment.fog_enabled = true
+	environment.fog_light_color = Color(0.85, 0.75, 0.65)
+	environment.fog_density = 0.012
+	environment.fog_sky_affect = 0.0
+	var sun := DirectionalLight3D.new()
+	sun.light_energy = 1.1
+	sun.rotation = Vector3(-0.9, 0.5, 0)
+	add_child(sun)
+
+
+func _build_track() -> void:
+	var img := Image.create(96, 64, false, Image.FORMAT_RGB8)
+	img.fill(Color(0.32, 0.32, 0.36))
+	for y in 64:
+		for x in 96:
+			var c := Color(0.32, 0.32, 0.36) * (0.92 + 0.08 * float((x * 7 + y * 13) % 5) / 4.0)
+			# Cross ties along the track show the speed.
+			if y < 10:
+				c = Color(0.45, 0.33, 0.24)
+			# Dashed lane lines.
+			if (x in [31, 32, 63, 64]) and y > 20 and y < 52:
+				c = Color(0.95, 0.95, 0.9)
+			if x < 2 or x > 93:
+				c = Color(0.8, 0.6, 0.1)
+			img.set_pixel(x, y, c)
+	var tex := ImageTexture.create_from_image(img)
+	_track_mat = StandardMaterial3D.new()
+	_track_mat.albedo_texture = tex
+	_track_mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	_track_mat.uv1_scale = Vector3(1, TRACK_LENGTH / TILE, 1)
+	var track := MeshInstance3D.new()
+	var plane := PlaneMesh.new()
+	plane.size = Vector2(LW * 3.0, TRACK_LENGTH)
+	plane.material = _track_mat
+	track.mesh = plane
+	track.position = Vector3(0, 0, -TRACK_LENGTH * 0.5 + 10.0)
+	add_child(track)
+	var grass_mat := StandardMaterial3D.new()
+	grass_mat.albedo_color = Color(0.35, 0.55, 0.3)
+	for side in [-1, 1]:
+		var grass := MeshInstance3D.new()
+		var g := PlaneMesh.new()
+		g.size = Vector2(40, TRACK_LENGTH)
+		g.material = grass_mat
+		grass.mesh = g
+		grass.position = Vector3(side * (LW * 1.5 + 20.0), -0.01, -TRACK_LENGTH * 0.5 + 10.0)
+		add_child(grass)
+
+
+func _build_scenery() -> void:
+	for i in BUILDINGS:
+		var b := MeshInstance3D.new()
+		b.mesh = BoxMesh.new()
+		add_child(b)
+		_buildings.append(b)
+		_building_at.append(i * BUILDING_GAP * 0.5)
+		_shape_building(b)
+	var pole_mat := StandardMaterial3D.new()
+	pole_mat.albedo_color = Color(0.25, 0.25, 0.28)
+	var lamp_mat := StandardMaterial3D.new()
+	lamp_mat.albedo_color = Color(1, 0.95, 0.7)
+	lamp_mat.emission_enabled = true
+	lamp_mat.emission = Color(1, 0.9, 0.6)
+	var pole := BoxMesh.new()
+	pole.size = Vector3(0.12, 4.0, 0.12)
+	pole.material = pole_mat
+	var lamp := BoxMesh.new()
+	lamp.size = Vector3(0.8, 0.12, 0.3)
+	lamp.material = lamp_mat
+	for i in LAMPS:
+		var side := -1 if i % 2 == 0 else 1
+		var root := Node3D.new()
+		var p := MeshInstance3D.new()
+		p.mesh = pole
+		p.position = Vector3(0, 2.0, 0)
+		root.add_child(p)
+		var l := MeshInstance3D.new()
+		l.mesh = lamp
+		l.position = Vector3(-side * 0.35, 4.0, 0)
+		root.add_child(l)
+		root.position.x = side * (LW * 1.5 + 0.6)
+		add_child(root)
+		_lamps.append(root)
+
+
+func _shape_building(b: MeshInstance3D) -> void:
+	var box := b.mesh as BoxMesh
+	var height := _rng.randf_range(4.0, 16.0)
+	box.size = Vector3(_rng.randf_range(4.0, 7.0), height, _rng.randf_range(4.0, 8.0))
+	var mat := StandardMaterial3D.new()
+	var palette := [Color(0.85, 0.55, 0.45), Color(0.6, 0.7, 0.85), Color(0.9, 0.8, 0.55),
+		Color(0.65, 0.8, 0.65), Color(0.8, 0.65, 0.8), Color(0.75, 0.75, 0.78)]
+	mat.albedo_color = palette[_rng.randi_range(0, palette.size() - 1)]
+	box.material = mat
+	var index := _buildings.find(b)
+	var side := -1 if index % 2 == 0 else 1
+	b.position = Vector3(side * (LW * 1.5 + 4.0 + box.size.x * 0.5 + _rng.randf_range(0.0, 3.0)), height * 0.5, b.position.z)
+
+
+func _build_meshes() -> void:
+	_meshes["hurdle_bar"] = _box(Vector3(1.4, 0.18, 0.12), _striped(Color(0.9, 0.15, 0.15), Color.WHITE))
+	_meshes["hurdle_leg"] = _box(Vector3(0.08, 0.64, 0.08), _mat(Color(0.9, 0.9, 0.9)))
+	_meshes["bar_beam"] = _box(Vector3(1.55, 0.3, 0.3), _striped(Color(0.95, 0.8, 0.1), Color(0.1, 0.1, 0.1)))
+	_meshes["bar_post"] = _box(Vector3(0.12, 1.7, 0.12), _mat(Color(0.3, 0.3, 0.32)))
+	_meshes["wall"] = _box(Vector3(1.45, 2.7, 1.0), _mat(Color(0.2, 0.4, 0.75)))
+	_meshes["wall_stripe"] = _box(Vector3(1.47, 0.5, 1.0), _mat(Color(0.85, 0.9, 1.0), 0.3))
+	_meshes["wall_front"] = _box(Vector3(1.2, 1.0, 0.05), _mat(Color(0.95, 0.85, 0.3), 0.6))
+	_meshes["crate"] = _box(Vector3(1.1, 1.1, 1.0), _crate_material())
+	var coin := CylinderMesh.new()
+	coin.top_radius = 0.28
+	coin.bottom_radius = 0.28
+	coin.height = 0.06
+	coin.radial_segments = 16
+	coin.material = _mat(Color(1.0, 0.8, 0.15), 0.35)
+	_meshes["coin"] = coin
+	var gem := SphereMesh.new()
+	gem.radius = 0.3
+	gem.height = 0.8
+	gem.radial_segments = 6
+	gem.rings = 2
+	gem.material = _mat(Color(0.2, 1.0, 0.6), 0.5)
+	_meshes["gem"] = gem
+	var heart := SphereMesh.new()
+	heart.radius = 0.17
+	heart.height = 0.34
+	heart.material = _mat(Color(1.0, 0.2, 0.3), 0.5)
+	_meshes["heart"] = heart
+	_meshes["heart_tip"] = _box(Vector3(0.3, 0.3, 0.3), heart.material)
+	var magnet := TorusMesh.new()
+	magnet.inner_radius = 0.18
+	magnet.outer_radius = 0.32
+	magnet.material = _mat(Color(0.75, 0.3, 1.0), 0.5)
+	_meshes["magnet"] = magnet
+
+
+static func _box(size: Vector3, material: Material) -> BoxMesh:
+	var box := BoxMesh.new()
+	box.size = size
+	box.material = material
+	return box
+
+
+static func _mat(color: Color, glow := 0.0) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.albedo_color = color
+	if glow > 0.0:
+		m.emission_enabled = true
+		m.emission = color * glow
+	return m
+
+
+static func _striped(a: Color, b: Color) -> StandardMaterial3D:
+	var img := Image.create(16, 2, false, Image.FORMAT_RGB8)
+	for x in 16:
+		for y in 2:
+			img.set_pixel(x, y, a if (x / 2) % 2 == 0 else b)
+	var m := StandardMaterial3D.new()
+	m.albedo_texture = ImageTexture.create_from_image(img)
+	m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+	return m
+
+
+static func _crate_material() -> StandardMaterial3D:
+	var img := Image.create(32, 32, false, Image.FORMAT_RGB8)
+	for x in 32:
+		for y in 32:
+			var edge := x < 3 or y < 3 or x > 28 or y > 28 or absi(x - y) < 2 or absi(x + y - 31) < 2
+			img.set_pixel(x, y, Color(0.45, 0.28, 0.12) if edge else Color(0.72, 0.5, 0.26))
+	var m := StandardMaterial3D.new()
+	m.albedo_texture = ImageTexture.create_from_image(img)
+	return m

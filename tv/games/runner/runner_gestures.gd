@@ -35,6 +35,8 @@ const LANE_STEP := 0.35
 const LANE_HYSTERESIS := 0.05
 ## Shoulders leaning over the hips count this many times a step.
 const LEAN_GAIN := 2.0
+## Seconds for home to follow the player while in the middle lane.
+const HOME_DRIFT_S := 8.0
 ## A punch: the arm nearly straight and the wrist moving fast.
 const PUNCH_EXTENSION := 0.8
 const PUNCH_RELEASE := 0.7
@@ -77,7 +79,7 @@ func update(points: PackedVector3Array, vis: PackedFloat32Array, offset: Vector3
 	_update_steps(points, vis, dt)
 	_update_jump(offset)
 	_update_duck(points, vis, dt)
-	_update_lane(points, offset)
+	_update_lane(points, offset, dt)
 	_update_punch(points, vis, dt)
 	return controls
 
@@ -149,10 +151,14 @@ func _update_duck(points: PackedVector3Array, vis: PackedFloat32Array, dt: float
 	controls.duck = ducking
 
 
-func _update_lane(points: PackedVector3Array, offset: Vector3) -> void:
+func _update_lane(points: PackedVector3Array, offset: Vector3, dt: float) -> void:
 	var x := -offset.x
 	if is_nan(_home_x):
 		_home_x = x
+	# In the middle lane home follows the player slowly, so drifting in the room
+	# doesn't end up in a side lane.
+	if controls.lane == 0:
+		_home_x = lerpf(_home_x, x, 1.0 - exp(-dt / HOME_DRIFT_S))
 	var lean := (points[SHOULDERS[0]].x + points[SHOULDERS[1]].x
 		- points[HIPS[0]].x - points[HIPS[1]].x) * 0.5
 	lateral = x - _home_x + lean * LEAN_GAIN

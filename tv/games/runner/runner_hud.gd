@@ -144,7 +144,7 @@ func on_event(event: String, course: RunnerCourse) -> void:
 
 
 func show_state(course: RunnerCourse, phase: int, phase_time: float, source: String,
-		gestures: RunnerGestures, record: bool, best: int, paused: bool) -> void:
+		gestures: RunnerGestures, record: bool, top: Array[int], paused: bool) -> void:
 	var now := Time.get_ticks_msec()
 	var delta := clampf((now - _last_ms) / 1000.0, 0.0, 0.1) if _last_ms > 0 else 0.016
 	_last_ms = now
@@ -187,10 +187,10 @@ func show_state(course: RunnerCourse, phase: int, phase_time: float, source: Str
 
 	if phase == 0:
 		_center.text = "SPRING!"
-		_sub.text = "Spring på stället för att starta\nKliv eller luta åt sidan för att byta fil\nHoppa över hinder, ducka under bommar, slå sönder lådor\nRekord: %d" % best
+		_sub.text = "Spring på stället för att starta\nKliv eller luta åt sidan för att byta fil\nHoppa över hinder, ducka under bommar, slå sönder lådor\n%s" % _top_text(top)
 	elif over:
 		_center.text = "Slut!"
-		var line := "Nytt rekord!" if record else "Rekord: %d" % best
+		var line := "Nytt rekord!" if record else _top_text(top)
 		_sub.text = "%d poäng · %d m · %d mynt\n%s" % [course.score, int(course.distance), course.coins, line]
 		if phase_time > 2.5 and source != "demo":
 			_sub.text += "\nSpring på stället eller hoppa för att köra igen"
@@ -239,3 +239,12 @@ func _show_prompt(course: RunnerCourse, running: bool, phase_time: float) -> voi
 		_prompted[next.id] = true
 	_prompt.text = PROMPTS[next.kind]
 	_prompt.modulate.a = 0.75 + 0.25 * sin(phase_time * 10.0)
+
+
+static func _top_text(top: Array[int]) -> String:
+	if top.is_empty():
+		return "Inget rekord än"
+	var parts := PackedStringArray()
+	for v in top:
+		parts.append(str(v))
+	return "Topplista: " + " · ".join(parts)

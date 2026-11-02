@@ -29,6 +29,9 @@ var _record := false
 var _view: Node3D
 var _hud: Control
 var _sfx: RunnerSfx
+## Best scores, highest first (read once, not every frame).
+var _top: Array[int] = []
+const TOP_SIZE := 5
 
 
 func _init() -> void:
@@ -48,6 +51,7 @@ func _game_start() -> void:
 		add_child(_sfx)
 	_hud = RunnerHud.new()
 	ui.add_child(_hud)
+	_top = _load_top()
 	_new_course()
 	_set_phase(Phase.READY)
 
@@ -156,6 +160,7 @@ func _process(delta: float) -> void:
 			_react(_course.events)
 			if _course.state == RunnerCourse.State.OVER:
 				_record = save_best(_course.score)
+				_save_top(_course.score)
 				_sfx.play("record" if _record else "over")
 				_set_phase(Phase.OVER)
 		Phase.OVER:
@@ -167,7 +172,7 @@ func _process(delta: float) -> void:
 	controls.consume()
 	_sfx.set_running(_phase == Phase.RUN and not paused, _course.speed_factor())
 	_view.show_course(_course, delta, _phase == Phase.RUN and not paused)
-	_hud.show_state(_course, _phase, _phase_time, source, _gestures, _record, best_score(), paused)
+	_hud.show_state(_course, _phase, _phase_time, source, _gestures, _record, _top, paused)
 
 
 func _wants_start(controls: RunnerControls, delta: float) -> bool:
@@ -195,3 +200,27 @@ func _game_restart() -> void:
 		child.queue_free()
 	_hud = null
 	_game_start()
+
+
+func _load_top() -> Array[int]:
+	var prefs := ConfigFile.new()
+	prefs.load(PREFS_PATH)
+	var out: Array[int] = []
+	for v in prefs.get_value("top", title, []):
+		out.append(int(v))
+	if out.is_empty() and best_score() > 0:
+		out.append(best_score())
+	return out
+
+
+func _save_top(score: int) -> void:
+	if score <= 0:
+		return
+	_top.append(score)
+	_top.sort()
+	_top.reverse()
+	_top = _top.slice(0, TOP_SIZE)
+	var prefs := ConfigFile.new()
+	prefs.load(PREFS_PATH)
+	prefs.set_value("top", title, _top)
+	prefs.save(PREFS_PATH)

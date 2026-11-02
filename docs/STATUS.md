@@ -53,7 +53,7 @@ What to test on the devices (TV app plus phone app as before):
 4. Step or lean left/right: the lane dots and the view move one lane. Check that left/right match your own sides.
 5. Punch towards the TV with a straight arm: the crate in your lane breaks.
 6. Game over after three hits; the record is saved; run on the spot or jump to play again. OK on the remote restarts.
-7. Performance: fps on the TV (the debug corner is hidden in this game; switch to another game with left/right to see the fps there, or note stutter). Sound and music play.
+7. Performance: fps on the TV is at the end of the debug line (see 8). Sound and music play.
 
 8. While the phone is live, the bottom right shows a stick figure of you and a debug line: steps per second, sideways offset from home (lane change at ±0.23 m) and height in % of standing (duck below 82 %). Use it to tune the values below.
 
@@ -64,6 +64,8 @@ What to test on the devices (TV app plus phone app as before):
 | #30 | Milestones, multiplier pop-ups, day-to-evening sky, top five, lane home follows slow drift |
 | #31 | Player stick figure, avatar not posed while hidden, sounds synthesized once |
 | #32 | Start on a jump too, gesture debug line, noisy jogging test |
+| #33 | Star pickup: 5 s turbo (top speed, x3, smash through obstacles) |
+| #34 | fps in the debug line |
 
 Tuning guesses to check: step threshold (`RunnerGestures.STEP_THRESHOLD`), cadence range (1.2-3.6 steps/s), jump height (0.1 m), duck ratio (0.82), lane step (0.35 m), punch speed (1.6 m/s), course speeds (3.5-16 m/s).
 

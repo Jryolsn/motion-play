@@ -32,6 +32,7 @@ var _flash_left := 0.0
 var _red_left := 0.0
 var _move_left := {}
 var _last_ms := 0
+var _coin_pulse := 0.0
 
 
 func _init() -> void:
@@ -138,6 +139,8 @@ func flash_message(text: String, color := Color.WHITE) -> void:
 
 func on_event(event: String, course: RunnerCourse) -> void:
 	match event:
+		"coin":
+			_coin_pulse = 1.0
 		"hit":
 			_red_left = 0.5
 			flash_message("AJ!" if course.lives > 0 else "", RED)
@@ -180,6 +183,9 @@ func show_state(course: RunnerCourse, phase: int, phase_time: float, source: Str
 	_lives.text = "♥".repeat(maxi(course.lives, 0))
 	_lives.modulate.a = 0.3 if blink else 1.0
 	_coins.text = "● %d" % course.coins
+	_coin_pulse = maxf(_coin_pulse - delta * 4.0, 0.0)
+	_coins.scale = Vector2.ONE * (1.0 + _coin_pulse * 0.25)
+	_coins.pivot_offset = _coins.size * Vector2(1.0, 0.5)
 	_magnet.text = "Magnet %d s" % ceili(course.magnet) if course.magnet > 0.0 else ""
 	if course.turbo > 0.0:
 		_magnet.text = "Turbo %d s" % ceili(course.turbo)

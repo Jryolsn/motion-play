@@ -30,6 +30,9 @@ var _lamps: Array[Node3D] = []
 var _rng := RandomNumberGenerator.new()
 var _bob := 0.0
 var _duck := 0.0
+## Short dip of the view when landing from a jump.
+var _land := 0.0
+var _was_jumping := false
 var _trauma := 0.0
 var _fov := FOV_SLOW
 var _time := 0.0
@@ -74,13 +77,20 @@ func show_course(course: RunnerCourse, delta: float, running: bool) -> void:
 
 	# Camera: lane, jump, duck, step bob, roll into lane switches and shake on hits.
 	_duck = move_toward(_duck, 1.0 if course.ducking else 0.0, delta * 7.0)
+	if _was_jumping and not course.jumping():
+		_land = 1.0
+	_was_jumping = course.jumping()
+	_land = maxf(_land - delta * 5.0, 0.0)
+	# Ease the lane switch so the view glides instead of sliding at a constant speed.
+	var lane_from := floorf(course.player_x)
+	var lane_x := lane_from + smoothstep(0.0, 1.0, course.player_x - lane_from)
 	if running:
 		_bob += delta * PI * course.speed / 4.0
 	var bob := sin(_bob) * lerpf(0.03, 0.075, sf) if running else 0.0
 	_trauma = maxf(_trauma - delta * 1.6, 0.0)
 	var shake := _trauma * _trauma
 	var jitter := Vector3(_rng.randf_range(-1, 1), _rng.randf_range(-1, 1), 0) * shake * 0.25
-	camera.position = Vector3(course.player_x * LW, lerpf(EYE, DUCK_EYE, _duck) + course.height + absf(bob), 0) + jitter
+	camera.position = Vector3(lane_x * LW, lerpf(EYE, DUCK_EYE, _duck) + course.height + absf(bob) - sin(_land * PI) * 0.12, 0) + jitter
 	camera.rotation = Vector3(
 		-0.06 - course.height * 0.05 + _rng.randf_range(-1, 1) * shake * 0.04,
 		0.0,

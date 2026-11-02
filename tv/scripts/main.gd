@@ -160,7 +160,9 @@ func _process(delta: float) -> void:
 		if packet != null and packet != _shown_packet:
 			_take(packet)
 		_show_blended()
-		_show_fingers(delta)
+		# Games that hide the stage don't need the avatar posed.
+		if _avatar.visible:
+			_show_fingers(delta)
 
 	framing_hint = _framing.hint if _using_live else FramingGuide.Hint.NONE
 	_framing_label.text = "" if not settings.show_framing_hints \
@@ -382,7 +384,7 @@ func _take_placement(packet: PosePacket, dt: float) -> void:
 
 
 func _show_blended() -> void:
-	if not _to_points.is_empty():
+	if not _to_points.is_empty() and _avatar.visible:
 		_retargeter.apply(_blended_points(), _visibility)
 	body_offset = _blended_offset()
 	_avatar.position = body_offset

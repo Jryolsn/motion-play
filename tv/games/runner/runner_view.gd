@@ -90,6 +90,7 @@ func show_course(course: RunnerCourse, delta: float, running: bool) -> void:
 	_fov = lerpf(_fov, lerpf(FOV_SLOW, FOV_FAST, sf * sf), 1.0 - exp(-delta * 4.0))
 	camera.fov = _fov
 	_speed_lines.emitting = sf > 0.3
+	_speed_lines.color = Color(1.0, 0.85, 0.3) if course.turbo > 0.0 else Color.WHITE
 	_speed_lines.speed_scale = 0.6 + sf * 1.4
 	environment.fog_density = lerpf(0.012, 0.018, sf)
 	_tint_sky(course.distance)
@@ -106,7 +107,7 @@ func on_event(event: String, course: RunnerCourse) -> void:
 			_burst(here + Vector3(0, -0.4, -2.5), Color(0.6, 0.38, 0.18), 28, 7.0)
 		"coin":
 			_burst(here + Vector3(0, 0.1, -0.5), Color(1.0, 0.85, 0.2), 8, 3.0, 0.05)
-		"gem", "heart", "magnet":
+		"gem", "heart", "magnet", "turbo":
 			_burst(here + Vector3(0, 0.3, -0.5), Color(0.4, 1.0, 0.7), 20, 4.0, 0.07)
 		"jump":
 			_trauma = maxf(_trauma, 0.1)
@@ -166,6 +167,9 @@ func _make_thing(thing: RunnerCourse.Thing) -> Node3D:
 			_part(root, "heart_tip", Vector3(0, -0.1, 0)).rotation.z = PI / 4
 		RunnerCourse.Kind.MAGNET:
 			_part(root, "magnet", Vector3.ZERO).rotation.x = PI / 2
+		RunnerCourse.Kind.STAR:
+			_part(root, "star", Vector3.ZERO)
+			_part(root, "star", Vector3.ZERO).rotation.y = PI / 4
 	return root
 
 
@@ -225,6 +229,7 @@ func _make_speed_lines() -> CPUParticles3D:
 	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	mat.albedo_color = Color(1, 1, 1, 0.45)
+	mat.vertex_color_use_as_albedo = true
 	line.material = mat
 	p.mesh = line
 	p.amount = 60
@@ -393,6 +398,13 @@ func _build_meshes() -> void:
 	magnet.outer_radius = 0.32
 	magnet.material = _mat(Color(0.75, 0.3, 1.0), 0.5)
 	_meshes["magnet"] = magnet
+	var star := SphereMesh.new()
+	star.radius = 0.35
+	star.height = 0.7
+	star.radial_segments = 4
+	star.rings = 2
+	star.material = _mat(Color(1.0, 0.95, 0.5), 0.9)
+	_meshes["star"] = star
 
 
 static func _box(size: Vector3, material: Material) -> BoxMesh:

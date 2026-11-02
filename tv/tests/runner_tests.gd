@@ -136,6 +136,16 @@ static func _test_pickups(check: Callable) -> void:
 	check.call(course.lives == 2, "a heart gives a life")
 	check.call(course.coins == 2 and course.magnet > 0.0, "the magnet pulls in coins from other lanes")
 
+	course = _empty_course()
+	course._add(K.STAR, 0, 3.0, 0.0)
+	course._add(K.WALL, 0, 12.0, 6.0)
+	course._add(K.HURDLE, 0, 22.0, 0.3)
+	_run_for(course, 3.0, controls)
+	check.call(course.hits == 0 and course.smashes == 2 and course.multiplier == 3,
+		"turbo smashes through everything at x3 (%d hits, %d smashed)" % [course.hits, course.smashes])
+	_run_for(course, 3.0, controls)
+	check.call(course.turbo == 0.0, "turbo runs out")
+
 
 static func _test_speed(check: Callable) -> void:
 	var controls := RunnerControls.new()

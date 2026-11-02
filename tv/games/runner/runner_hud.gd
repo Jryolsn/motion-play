@@ -247,7 +247,7 @@ func show_state(course: RunnerCourse, phase: int, phase_time: float, source: Str
 		_center.text = "Paus" if paused else ""
 		_sub.text = ""
 
-	_panel.visible = phase != 1
+	_panel.visible = phase != 1 or paused
 	_flash_left = maxf(_flash_left - delta * 1.4, 0.0)
 	_flash.modulate.a = clampf(_flash_left * 2.0, 0.0, 1.0)
 	_flash.scale = Vector2.ONE * (1.0 + (1.0 - _flash_left) * 0.15)

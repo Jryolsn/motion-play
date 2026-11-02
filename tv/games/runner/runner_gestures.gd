@@ -51,6 +51,8 @@ var lateral := 0.0
 ## Which gestures fired lately, for the HUD.
 var ducking := false
 var in_air := false
+## Current height over standing height (duck below DUCK_ON), for the HUD's debug line.
+var height_ratio := 1.0
 
 var _time := 0.0
 var _step_side := 0
@@ -144,6 +146,7 @@ func _update_duck(points: PackedVector3Array, vis: PackedFloat32Array, dt: float
 	elif not ducking:
 		_stand_height = lerpf(_stand_height, height, 1.0 - exp(-dt / 20.0))
 	var ratio := height / _stand_height
+	height_ratio = ratio
 	if not ducking and ratio < DUCK_ON:
 		ducking = true
 	elif ducking and ratio > DUCK_OFF:

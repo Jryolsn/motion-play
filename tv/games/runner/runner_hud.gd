@@ -27,6 +27,7 @@ var _speed_fill: ColorRect
 var _red: ColorRect
 var _panel: ColorRect
 var _figure: Control
+var _debug: Label
 var _flash_left := 0.0
 var _red_left := 0.0
 var _move_left := {}
@@ -82,6 +83,10 @@ func _init() -> void:
 	_figure.offset_bottom = -40
 	_figure.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_figure)
+	_debug = _label(24, Vector2(-40, -340), Control.PRESET_BOTTOM_RIGHT)
+	_debug.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	_debug.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_debug.modulate.a = 0.7
 	_speed_back = ColorRect.new()
 	_speed_back.color = Color(0, 0, 0, 0.45)
 	_speed_back.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
@@ -186,6 +191,9 @@ func show_state(course: RunnerCourse, phase: int, phase_time: float, source: Str
 
 	var body := source == "body"
 	_figure.visible = body
+	_debug.visible = body
+	_debug.text = "%.1f steg/s · sida %+.2f m · höjd %d %%" % [
+		gestures.cadence, gestures.lateral, roundi(gestures.height_ratio * 100.0)]
 	_figure.color = Color(1, 1, 0.4) if course.ducking or gestures.in_air else Color(0.5, 1.0, 0.6)
 	_lanes.visible = body or source == "keys"
 	_lanes.text = ["◀ ●   ▶", "◀  ●  ▶", "◀   ● ▶"][course.lane_target + 1]
@@ -203,7 +211,7 @@ func show_state(course: RunnerCourse, phase: int, phase_time: float, source: Str
 
 	if phase == 0:
 		_center.text = "SPRING!"
-		_sub.text = "Spring på stället för att starta\nKliv eller luta åt sidan för att byta fil\nHoppa över hinder, ducka under bommar, slå sönder lådor\n%s" % _top_text(top)
+		_sub.text = "Spring på stället (eller hoppa) för att starta\nKliv eller luta åt sidan för att byta fil\nHoppa över hinder, ducka under bommar, slå sönder lådor\n%s" % _top_text(top)
 	elif over:
 		_center.text = "Slut!"
 		var line := "Nytt rekord!" if record else _top_text(top)

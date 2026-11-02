@@ -82,12 +82,6 @@ func update(points: PackedVector3Array, vis: PackedFloat32Array, offset: Vector3
 	return controls
 
 
-## Called once a frame between poses, so the cadence falls when the steps stop.
-func tick(dt: float) -> void:
-	_time += dt
-	_decay_cadence()
-
-
 func _update_steps(points: PackedVector3Array, vis: PackedFloat32Array, _dt: float) -> void:
 	if not _visible(vis, KNEES) or not _visible(vis, HIPS):
 		_decay_cadence()

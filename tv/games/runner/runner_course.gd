@@ -22,6 +22,7 @@ class Thing:
 	var high := false
 	## Collected, smashed or already judged.
 	var done := false
+	## Broken by a punch or knocked over by a hit; no longer shown.
 	var smashed := false
 
 
@@ -209,6 +210,8 @@ func _judge(from: float, to: float) -> void:
 		if _is_obstacle(thing.kind):
 			if thing.lane == lane() and not _clears(thing):
 				thing.done = true
+				# Knocked over, so the view never ends up inside it.
+				thing.smashed = true
 				if invulnerable <= 0.0:
 					_hit()
 		elif thing.lane == lane() or (magnet > 0.0 and thing.kind == Kind.COIN):

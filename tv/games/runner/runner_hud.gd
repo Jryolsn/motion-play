@@ -21,6 +21,7 @@ var _moves := {}
 var _speed_back: ColorRect
 var _speed_fill: ColorRect
 var _red: ColorRect
+var _panel: ColorRect
 var _flash_left := 0.0
 var _red_left := 0.0
 var _move_left := {}
@@ -45,8 +46,17 @@ func _init() -> void:
 	_coins.add_theme_color_override("font_color", GOLD)
 	_magnet = _label(40, Vector2(-56, 186), Control.PRESET_TOP_RIGHT)
 	_magnet.add_theme_color_override("font_color", Color(0.85, 0.55, 1.0))
+	_panel = ColorRect.new()
+	_panel.color = Color(0, 0, 0, 0.45)
+	_panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+	_panel.offset_left = -620
+	_panel.offset_right = 620
+	_panel.offset_top = -230
+	_panel.offset_bottom = 230
+	_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_panel)
 	_center = _label(120, Vector2(0, -120), Control.PRESET_CENTER)
-	_sub = _label(48, Vector2(0, 60), Control.PRESET_CENTER)
+	_sub = _label(48, Vector2(0, 80), Control.PRESET_CENTER)
 	_flash = _label(110, Vector2(0, -260), Control.PRESET_CENTER)
 	_hint = _label(46, Vector2(0, -130), Control.PRESET_CENTER_BOTTOM)
 	_lanes = _label(48, Vector2(56, -150), Control.PRESET_BOTTOM_LEFT)
@@ -177,6 +187,7 @@ func show_state(course: RunnerCourse, phase: int, phase_time: float, source: Str
 		_center.text = "Paus" if paused else ""
 		_sub.text = ""
 
+	_panel.visible = phase != 1
 	_flash_left = maxf(_flash_left - delta * 1.4, 0.0)
 	_flash.modulate.a = clampf(_flash_left * 2.0, 0.0, 1.0)
 	_flash.scale = Vector2.ONE * (1.0 + (1.0 - _flash_left) * 0.15)

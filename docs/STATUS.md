@@ -55,6 +55,16 @@ What to test on the devices (TV app plus phone app as before):
 6. Game over after three hits; the record is saved; run on the spot or jump to play again. OK on the remote restarts.
 7. Performance: fps on the TV (the debug corner is hidden in this game; switch to another game with left/right to see the fps there, or note stutter). Sound and music play.
 
+8. While the phone is live, the bottom right shows a stick figure of you and a debug line: steps per second, sideways offset from home (lane change at ±0.23 m) and height in % of standing (duck below 82 %). Use it to tune the values below.
+
+| PR | What |
+|---|---|
+| #28 | The game: course, gestures, autopilot demo, 3D view, HUD, sounds |
+| #29 | Obstacle call-outs ("HOPPA!" etc.) for the first three of each kind, no clipping into walls after a hit |
+| #30 | Milestones, multiplier pop-ups, day-to-evening sky, top five, lane home follows slow drift |
+| #31 | Player stick figure, avatar not posed while hidden, sounds synthesized once |
+| #32 | Start on a jump too, gesture debug line, noisy jogging test |
+
 Tuning guesses to check: step threshold (`RunnerGestures.STEP_THRESHOLD`), cadence range (1.2-3.6 steps/s), jump height (0.1 m), duck ratio (0.82), lane step (0.35 m), punch speed (1.6 m/s), course speeds (3.5-16 m/s).
 
 ## Overnight 2026-10-26/27: what to test on the devices

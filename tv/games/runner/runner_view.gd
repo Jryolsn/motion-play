@@ -17,6 +17,7 @@ const LAMPS := 14
 const LAMP_GAP := 18.0
 
 var environment: Environment
+var _sky: ProceduralSkyMaterial
 var camera: Camera3D
 
 var _course: RunnerCourse
@@ -91,6 +92,7 @@ func show_course(course: RunnerCourse, delta: float, running: bool) -> void:
 	_speed_lines.emitting = sf > 0.3
 	_speed_lines.speed_scale = 0.6 + sf * 1.4
 	environment.fog_density = lerpf(0.012, 0.018, sf)
+	_tint_sky(course.distance)
 
 
 func on_event(event: String, course: RunnerCourse) -> void:
@@ -103,9 +105,9 @@ func on_event(event: String, course: RunnerCourse) -> void:
 			_trauma = maxf(_trauma, 0.45)
 			_burst(here + Vector3(0, -0.4, -2.5), Color(0.6, 0.38, 0.18), 28, 7.0)
 		"coin":
-			_burst(here + Vector3(0, 0.1, 0.5), Color(1.0, 0.85, 0.2), 8, 3.0)
+			_burst(here + Vector3(0, 0.1, -0.5), Color(1.0, 0.85, 0.2), 8, 3.0, 0.05)
 		"gem", "heart", "magnet":
-			_burst(here + Vector3(0, 0.3, 0.5), Color(0.4, 1.0, 0.7), 20, 4.0)
+			_burst(here + Vector3(0, 0.3, -0.5), Color(0.4, 1.0, 0.7), 20, 4.0, 0.07)
 		"jump":
 			_trauma = maxf(_trauma, 0.1)
 
@@ -188,10 +190,10 @@ func _place_scenery(distance: float) -> void:
 		_lamps[i].position.z = -at
 
 
-func _burst(at: Vector3, color: Color, amount: int, speed: float) -> void:
+func _burst(at: Vector3, color: Color, amount: int, speed: float, size := 0.12) -> void:
 	var p := CPUParticles3D.new()
 	var box := BoxMesh.new()
-	box.size = Vector3.ONE * 0.12
+	box.size = Vector3.ONE * size
 	var mat := StandardMaterial3D.new()
 	mat.albedo_color = color
 	mat.emission_enabled = true
@@ -246,6 +248,7 @@ func _make_speed_lines() -> CPUParticles3D:
 func _build_environment() -> void:
 	environment = Environment.new()
 	var sky_mat := ProceduralSkyMaterial.new()
+	_sky = sky_mat
 	sky_mat.sky_top_color = Color(0.25, 0.5, 0.95)
 	sky_mat.sky_horizon_color = Color(0.85, 0.75, 0.65)
 	sky_mat.ground_horizon_color = Color(0.85, 0.75, 0.65)
@@ -428,3 +431,29 @@ static func _crate_material() -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
 	m.albedo_texture = ImageTexture.create_from_image(img)
 	return m
+
+
+## Day, sunset and evening light, one step every SKY_STEP meters and back again.
+const SKY_STEP := 1200.0
+const SKIES := [
+	[Color(0.25, 0.5, 0.95), Color(0.85, 0.75, 0.65), Color(0.85, 0.85, 0.95)],
+	[Color(0.35, 0.35, 0.75), Color(1.0, 0.55, 0.35), Color(1.0, 0.75, 0.6)],
+	[Color(0.08, 0.1, 0.3), Color(0.45, 0.3, 0.5), Color(0.55, 0.55, 0.8)],
+]
+
+
+func _tint_sky(distance: float) -> void:
+	var t := fmod(distance / SKY_STEP, 4.0)
+	# 0 -> 1 -> 2 -> 1 -> 0 ...
+	var pos := t if t <= 2.0 else 4.0 - t
+	var i := mini(int(pos), 1)
+	var f := pos - i
+	var a: Array = SKIES[i]
+	var b: Array = SKIES[i + 1]
+	var top: Color = a[0].lerp(b[0], f)
+	var horizon: Color = a[1].lerp(b[1], f)
+	_sky.sky_top_color = top
+	_sky.sky_horizon_color = horizon
+	_sky.ground_horizon_color = horizon
+	environment.fog_light_color = horizon
+	environment.ambient_light_color = a[2].lerp(b[2], f)

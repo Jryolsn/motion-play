@@ -57,6 +57,8 @@ const COIN_POINTS := 10
 const GEM_POINTS := 100
 const SMASH_POINTS := 25
 const FIRST_ROW := 35.0
+## A "milestone" event every this many meters.
+const MILESTONE := 500.0
 
 var state := State.PLAYING
 var lives := LIVES
@@ -81,7 +83,7 @@ var ducking := false
 var invulnerable := 0.0
 var magnet := 0.0
 ## What happened in the last update: "coin", "gem", "heart", "magnet", "smash", "punch",
-## "hit", "jump", "duck", "lane", "over".
+## "hit", "jump", "duck", "lane", "faster", "milestone", "over".
 var events := PackedStringArray()
 
 var _points := 0.0
@@ -135,13 +137,18 @@ func update(dt: float, controls: RunnerControls, paused := false) -> void:
 	var target := lerpf(_min_speed(), _max_speed(), clampf(controls.run, 0.0, 1.0))
 	speed = move_toward(speed, target, (ACCEL if target > speed else DECEL) * dt)
 	var f := speed_factor()
+	var was := multiplier
 	multiplier = 1 + int(f > 0.45) + int(f > 0.75)
+	if multiplier > was:
+		events.append("faster")
 	if controls.punch:
 		_punch()
 	var from := distance
 	distance += speed * dt
 	_points += speed * dt * multiplier * 0.5
 	_judge(from, distance)
+	if int(distance / MILESTONE) > int(from / MILESTONE):
+		events.append("milestone")
 	_spawn_ahead()
 	_despawn()
 	if lives <= 0:

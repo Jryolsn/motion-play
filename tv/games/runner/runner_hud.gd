@@ -137,6 +137,10 @@ func on_event(event: String, course: RunnerCourse) -> void:
 			flash_message("+1 ♥", RED)
 		"magnet":
 			flash_message("MAGNET!", Color(0.85, 0.55, 1.0))
+		"faster":
+			flash_message("x%d!" % course.multiplier, GOLD if course.multiplier == 2 else RED)
+		"milestone":
+			flash_message("%d m!" % (int(course.distance / RunnerCourse.MILESTONE) * int(RunnerCourse.MILESTONE)))
 
 
 func show_state(course: RunnerCourse, phase: int, phase_time: float, source: String,

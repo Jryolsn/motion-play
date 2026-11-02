@@ -259,6 +259,36 @@ static func _test_gestures(check: Callable) -> void:
 		g.update(hold, vis, Vector3.ZERO, dt)
 	check.call(not g.controls.punch, "holding the arm out punches only once")
 
+	# Noisy jogging (2 cm jitter on every point and on the placement) with arms swinging:
+	# still counted as running, and no false jump, duck, punch or lane change.
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 9
+	var noisy := RunnerGestures.new()
+	var false_moves := PackedStringArray()
+	for i in 300:
+		var phase := sin(i * dt * PI * 2.6)
+		var p := _lift_knee(stand, 0 if phase > 0 else 1, absf(phase) * 0.2)
+		p[15] += Vector3(0, 0.12, 0.15) * phase
+		p[16] -= Vector3(0, 0.12, 0.15) * phase
+		p[13] += Vector3(0, 0.05, 0.08) * phase
+		p[14] -= Vector3(0, 0.05, 0.08) * phase
+		for k in p.size():
+			p[k] += Vector3(rng.randf_range(-1, 1), rng.randf_range(-1, 1), rng.randf_range(-1, 1)) * 0.02
+		var offset := Vector3(rng.randf_range(-0.02, 0.02), absf(rng.randf_range(0, 0.03)), 0)
+		noisy.update(p, vis, offset, dt)
+		if i > 30:
+			if noisy.controls.jump:
+				false_moves.append("jump")
+			if noisy.controls.punch:
+				false_moves.append("punch")
+			if noisy.controls.duck:
+				false_moves.append("duck")
+			if noisy.controls.lane != 0:
+				false_moves.append("lane")
+		noisy.controls.consume()
+	check.call(false_moves.is_empty(), "noisy jogging makes no false moves (%s)" % [false_moves])
+	check.call(noisy.controls.run > 0.3, "noisy jogging still runs (%.2f, %.1f steps/s)" % [noisy.controls.run, noisy.cadence])
+
 
 ## The whole game on a live fake stage: jogging on the spot starts a round and the body
 ## drives it.

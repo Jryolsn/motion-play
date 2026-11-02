@@ -179,7 +179,7 @@ func _process(delta: float) -> void:
 
 func _wants_start(controls: RunnerControls, delta: float) -> bool:
 	_start_hold = _start_hold + delta if controls.run >= START_RUN else maxf(_start_hold - delta, 0.0)
-	return _start_hold >= START_HOLD_S or controls.punch
+	return _start_hold >= START_HOLD_S or controls.punch or controls.jump
 
 
 func _start_round() -> void:

@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-10-27
+Last updated: 2026-11-02
 
 ## Current state
 
@@ -40,6 +40,22 @@ Built while the devices were unplugged (2026-10-26 night). CI and headless tests
 - Phone placement guide (untested on devices): the phone shows one hint at a time (tilt from the gravity sensor, then framing) and a "Where to put the phone" help dialog that opens on first start.
 - CI: the TV test step fails unless the summary reports 0 failures and the log has no script or parse errors; every game is smoke-tested on a fake stage. The phone runs JUnit tests.
 - TV saves the last ~10 s of live data to `user://live.mpose` for debugging (`adb exec-out run-as com.motionplay.tv cat files/live.mpose`).
+
+## Night 2026-11-02/03: the runner game "Spring!" (untested on devices)
+
+A first-person endless runner, now the default game on the TV (`tv/games/runner/`, see `docs/game-template.md`). Built without devices: headless tests pass and screenshots were rendered in the cloud, but nothing has run on the TV or with the phone yet.
+
+What to test on the devices (TV app plus phone app as before):
+
+1. The TV starts in "Spring!" and plays a demo by itself until the phone connects.
+2. Stand at playing distance with the whole body in view. Run on the spot: the round starts after ~1 s and the speed bar grows with faster steps. Stop: the speed falls to the slowest pace.
+3. Jump: the view jumps (over red/white hurdles). Squat or bend down: the view ducks (under yellow/black bars). The HOPP/DUCKA/SLÅ labels light up when a move is seen.
+4. Step or lean left/right: the lane dots and the view move one lane. Check that left/right match your own sides.
+5. Punch towards the TV with a straight arm: the crate in your lane breaks.
+6. Game over after three hits; the record is saved; run on the spot or jump to play again. OK on the remote restarts.
+7. Performance: fps on the TV (the debug corner is hidden in this game; switch to another game with left/right to see the fps there, or note stutter). Sound and music play.
+
+Tuning guesses to check: step threshold (`RunnerGestures.STEP_THRESHOLD`), cadence range (1.2-3.6 steps/s), jump height (0.1 m), duck ratio (0.82), lane step (0.35 m), punch speed (1.6 m/s), course speeds (3.5-16 m/s).
 
 ## Overnight 2026-10-26/27: what to test on the devices
 

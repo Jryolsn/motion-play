@@ -1,0 +1,184 @@
+extends Control
+## The runner's on-screen info: score, lives, coins, speed, which moves the body made, and
+## the start and game over screens.
+
+const GOLD := Color(1.0, 0.82, 0.2)
+const RED := Color(1.0, 0.3, 0.35)
+
+var _score: Label
+var _mult: Label
+var _dist: Label
+var _lives: Label
+var _coins: Label
+var _magnet: Label
+var _center: Label
+var _sub: Label
+var _flash: Label
+var _hint: Label
+var _source: Label
+var _lanes: Label
+var _moves := {}
+var _speed_back: ColorRect
+var _speed_fill: ColorRect
+var _red: ColorRect
+var _flash_left := 0.0
+var _red_left := 0.0
+var _move_left := {}
+var _last_ms := 0
+
+
+func _init() -> void:
+	set_anchors_preset(Control.PRESET_FULL_RECT)
+	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_red = ColorRect.new()
+	_red.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_red.color = Color(1, 0, 0, 0)
+	_red.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_red)
+	_score = _label(84, Vector2(56, 32))
+	_mult = _label(48, Vector2(60, 130))
+	_dist = _label(44, Vector2(0, 40), Control.PRESET_CENTER_TOP)
+	_source = _label(32, Vector2(0, 96), Control.PRESET_CENTER_TOP)
+	_lives = _label(72, Vector2(-56, 28), Control.PRESET_TOP_RIGHT)
+	_lives.add_theme_color_override("font_color", RED)
+	_coins = _label(52, Vector2(-56, 118), Control.PRESET_TOP_RIGHT)
+	_coins.add_theme_color_override("font_color", GOLD)
+	_magnet = _label(40, Vector2(-56, 186), Control.PRESET_TOP_RIGHT)
+	_magnet.add_theme_color_override("font_color", Color(0.85, 0.55, 1.0))
+	_center = _label(120, Vector2(0, -120), Control.PRESET_CENTER)
+	_sub = _label(48, Vector2(0, 60), Control.PRESET_CENTER)
+	_flash = _label(110, Vector2(0, -260), Control.PRESET_CENTER)
+	_hint = _label(46, Vector2(0, -130), Control.PRESET_CENTER_BOTTOM)
+	_lanes = _label(48, Vector2(56, -150), Control.PRESET_BOTTOM_LEFT)
+	var x := 56.0
+	for move in ["HOPP", "DUCKA", "SLÅ"]:
+		var l := _label(36, Vector2(x, -84), Control.PRESET_BOTTOM_LEFT)
+		l.text = move
+		_moves[move] = l
+		_move_left[move] = 0.0
+		x += 150.0
+	_speed_back = ColorRect.new()
+	_speed_back.color = Color(0, 0, 0, 0.45)
+	_speed_back.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
+	_speed_back.offset_left = -320
+	_speed_back.offset_right = 320
+	_speed_back.offset_top = -70
+	_speed_back.offset_bottom = -44
+	add_child(_speed_back)
+	_speed_fill = ColorRect.new()
+	_speed_fill.position = Vector2(4, 4)
+	_speed_fill.size = Vector2(0, 18)
+	_speed_back.add_child(_speed_fill)
+
+
+func _label(size: int, at: Vector2, preset := Control.PRESET_TOP_LEFT) -> Label:
+	var l := Label.new()
+	l.add_theme_font_size_override("font_size", size)
+	l.add_theme_constant_override("outline_size", maxi(size / 6, 6))
+	l.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.85))
+	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	l.set_anchors_and_offsets_preset(preset)
+	if preset in [Control.PRESET_CENTER_TOP, Control.PRESET_CENTER, Control.PRESET_CENTER_BOTTOM]:
+		l.grow_horizontal = Control.GROW_DIRECTION_BOTH
+		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	if preset in [Control.PRESET_CENTER, Control.PRESET_CENTER_BOTTOM, Control.PRESET_BOTTOM_LEFT]:
+		l.grow_vertical = Control.GROW_DIRECTION_BOTH
+	if preset == Control.PRESET_TOP_RIGHT:
+		l.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	l.offset_left += at.x
+	l.offset_right += at.x
+	l.offset_top += at.y
+	l.offset_bottom += at.y
+	add_child(l)
+	return l
+
+
+## A big word that pops up and fades.
+func flash_message(text: String, color := Color.WHITE) -> void:
+	_flash.text = text
+	_flash.add_theme_color_override("font_color", color)
+	_flash_left = 1.0
+
+
+func on_event(event: String, course: RunnerCourse) -> void:
+	match event:
+		"hit":
+			_red_left = 0.5
+			flash_message("AJ!" if course.lives > 0 else "", RED)
+		"smash":
+			flash_message("+%d" % (RunnerCourse.SMASH_POINTS * course.multiplier), GOLD)
+			_move_left["SLÅ"] = 0.6
+		"punch":
+			_move_left["SLÅ"] = 0.6
+		"jump":
+			_move_left["HOPP"] = 0.6
+		"duck":
+			_move_left["DUCKA"] = 0.6
+		"gem":
+			flash_message("+%d" % (RunnerCourse.GEM_POINTS * course.multiplier), Color(0.4, 1.0, 0.7))
+		"heart":
+			flash_message("+1 ♥", RED)
+		"magnet":
+			flash_message("MAGNET!", Color(0.85, 0.55, 1.0))
+
+
+func show_state(course: RunnerCourse, phase: int, phase_time: float, source: String,
+		gestures: RunnerGestures, record: bool, best: int, paused: bool) -> void:
+	var now := Time.get_ticks_msec()
+	var delta := clampf((now - _last_ms) / 1000.0, 0.0, 0.1) if _last_ms > 0 else 0.016
+	_last_ms = now
+	var running := phase == 1
+	var over := phase == 2
+
+	_score.text = "%d" % course.score
+	_mult.text = "x%d" % course.multiplier if course.multiplier > 1 else ""
+	_mult.add_theme_color_override("font_color", GOLD if course.multiplier == 2 else RED)
+	_dist.text = "%d m" % int(course.distance)
+	var blink := course.invulnerable > 0.0 and int(course.invulnerable * 8.0) % 2 == 0
+	_lives.text = "♥".repeat(maxi(course.lives, 0))
+	_lives.modulate.a = 0.3 if blink else 1.0
+	_coins.text = "● %d" % course.coins
+	_magnet.text = "Magnet %d s" % ceili(course.magnet) if course.magnet > 0.0 else ""
+	_source.text = {
+		"demo": "DEMO",
+		"keys": "Tangentbord: A/D byt fil, W hoppa, S ducka, E slå, Shift spring",
+	}.get(source, "")
+
+	var sf := course.speed_factor()
+	_speed_fill.size.x = 632.0 * sf
+	_speed_fill.color = Color(0.3, 0.9, 0.4).lerp(RED, sf)
+	_speed_back.visible = running
+
+	var body := source == "body"
+	_lanes.visible = body or source == "keys"
+	_lanes.text = ["◀ ●   ▶", "◀  ●  ▶", "◀   ● ▶"][course.lane_target + 1]
+	for move in _moves:
+		_move_left[move] = maxf(_move_left[move] - delta, 0.0)
+		var lit: bool = _move_left[move] > 0.0 or move == "DUCKA" and course.ducking
+		_moves[move].modulate = Color(1, 1, 0.4) if lit else Color(1, 1, 1, 0.35)
+		_moves[move].visible = running
+
+	_hint.text = ""
+	if running and body and gestures.controls.run < 0.15 and not paused:
+		_hint.text = "Spring på stället för att öka farten!"
+		_hint.modulate.a = 0.6 + 0.4 * sin(phase_time * 6.0)
+
+	if phase == 0:
+		_center.text = "SPRING!"
+		_sub.text = "Spring på stället för att starta\nKliv eller luta åt sidan för att byta fil\nHoppa över hinder, ducka under bommar, slå sönder lådor\nRekord: %d" % best
+	elif over:
+		_center.text = "Slut!"
+		var line := "Nytt rekord!" if record else "Rekord: %d" % best
+		_sub.text = "%d poäng · %d m · %d mynt\n%s" % [course.score, int(course.distance), course.coins, line]
+		if phase_time > 2.5 and source != "demo":
+			_sub.text += "\nSpring på stället eller hoppa för att köra igen"
+	else:
+		_center.text = "Paus" if paused else ""
+		_sub.text = ""
+
+	_flash_left = maxf(_flash_left - delta * 1.4, 0.0)
+	_flash.modulate.a = clampf(_flash_left * 2.0, 0.0, 1.0)
+	_flash.scale = Vector2.ONE * (1.0 + (1.0 - _flash_left) * 0.15)
+	_red_left = maxf(_red_left - delta, 0.0)
+	_red.color.a = _red_left * 0.7

@@ -11,8 +11,10 @@ const CAPTURE_INTERVAL_MS := 5000
 ## Games picked with left/right on the remote. "" is free play with just the avatar.
 const GAMES := [
 	"", "res://games/copy_pose/copy_pose.gd", "res://games/catch_stars/catch_stars.gd",
-	"res://games/jump_logs/jump_logs.gd",
+	"res://games/jump_logs/jump_logs.gd", "res://games/runner/runner.gd",
 ]
+## Started on the first run, before a game has been picked.
+const DEFAULT_GAME := "res://games/runner/runner.gd"
 const PREFS_PATH := MotionGame.PREFS_PATH
 const BANNER_S := 2.5
 const BANNER_FADE_S := 0.5
@@ -78,6 +80,10 @@ var _next_capture_ms := 0
 var _game: MotionGame
 ## The TV view, for games that place things on screen.
 var camera: Camera3D
+## The stage's environment; games may swap world.environment, start_game puts it back.
+var world: WorldEnvironment
+var _default_environment: Environment
+var _floor: MeshInstance3D
 var _skeleton: Skeleton3D
 var _game_index := 0
 ## Big game name in the middle of the screen after switching, and how long it stays.
@@ -127,7 +133,8 @@ func _ready() -> void:
 	var prefs := ConfigFile.new()
 	prefs.load(PREFS_PATH)
 	_show_hud = prefs.get_value("game", "hud", true)
-	start_game(prefs.get_value("game", "index", 0))
+	var saved: String = prefs.get_value("game", "path", DEFAULT_GAME)
+	start_game(maxi(GAMES.find(saved), 0) if saved in GAMES else prefs.get_value("game", "index", 0))
 
 
 func _process(delta: float) -> void:
@@ -193,6 +200,8 @@ func start_game(index: int) -> void:
 		_game = null
 	_game_index = posmod(index, GAMES.size())
 	settings = _default_settings
+	world.environment = _default_environment
+	camera.make_current()
 	var path: String = GAMES[_game_index]
 	if path != "":
 		_game = (load(path) as GDScript).new() as MotionGame
@@ -200,10 +209,14 @@ func start_game(index: int) -> void:
 			settings = _game.motion
 		_game.stage = self
 		add_child(_game)
+	_floor.visible = _game == null or not _game.hide_stage
+	if _avatar != null:
+		_avatar.visible = _floor.visible
 	recenter()
 	_banner.text = "◀  %s  ▶" % (_game.title if _game != null else "Fri lek")
 	_banner_left = BANNER_S
 	_save_pref("index", _game_index)
+	_save_pref("path", path)
 
 
 func _save_pref(key: String, value: Variant) -> void:
@@ -227,6 +240,11 @@ func hand_screen_positions() -> PackedVector2Array:
 		var world := _skeleton.global_transform * _skeleton.get_bone_global_pose(bone).origin
 		out.append(camera.unproject_position(world) / size)
 	return out
+
+
+## True while poses come from the phone, false while the recording plays.
+func is_live() -> bool:
+	return _using_live
 
 
 ## False while the framing hints ask the player to move. True while the recording plays.
@@ -402,15 +420,16 @@ func _build_stage() -> void:
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	env.ambient_light_color = Color.WHITE
 	env.ambient_light_energy = 0.6
-	var world := WorldEnvironment.new()
+	world = WorldEnvironment.new()
 	world.environment = env
+	_default_environment = env
 	add_child(world)
 
-	var floor_mesh := MeshInstance3D.new()
+	_floor = MeshInstance3D.new()
 	var plane := PlaneMesh.new()
 	plane.size = Vector2(4, 4)
-	floor_mesh.mesh = plane
-	add_child(floor_mesh)
+	_floor.mesh = plane
+	add_child(_floor)
 
 	var layer := CanvasLayer.new()
 	_hud = Label.new()

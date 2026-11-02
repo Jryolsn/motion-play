@@ -48,7 +48,7 @@ Turn off the framing hints with `show_framing_hints = false` in `motion`, and th
 
 ## Example: Spring! (first-person runner)
 
-`tv/games/runner/`: an endless runner seen through the player's eyes, in the style of classic lane runners. Run on the spot to go faster (step cadence), jump over hurdles, duck under bars, step or lean sideways to change lane and punch crates. Coins, gems, hearts (extra life) and magnets; three lives; best score saved. Shows `hide_stage` (own world and camera, avatar and floor hidden) and `stage.world` (own environment).
+`tv/games/runner/`: an endless runner seen through the player's eyes, in the style of classic lane runners. Run on the spot to go faster (step cadence), jump over hurdles, duck under bars, step or lean sideways to change lane and punch crates. Coins, gems, hearts (extra life), magnets and stars (5 s turbo: top speed, x3, smash through everything); three lives; top five saved. Shows `hide_stage` (own world and camera, avatar and floor hidden) and `stage.world` (own environment).
 
 - `RunnerCourse`: rules (lanes, obstacles, pickups, speed, difficulty ramp, score). No nodes.
 - `RunnerGestures`: body to controls. Steps are knees passing each other; jump is `player_offset.y`; duck is nose-to-ankle height under 82 % of standing; lane is sideways step plus shoulder lean; punch is a nearly straight arm with a fast wrist.

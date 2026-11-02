@@ -156,6 +156,8 @@ func on_event(event: String, course: RunnerCourse) -> void:
 			flash_message("+1 ♥", RED)
 		"magnet":
 			flash_message("MAGNET!", Color(0.85, 0.55, 1.0))
+		"turbo":
+			flash_message("TURBO!", GOLD)
 		"faster":
 			flash_message("x%d!" % course.multiplier, GOLD if course.multiplier == 2 else RED)
 		"milestone":
@@ -179,6 +181,8 @@ func show_state(course: RunnerCourse, phase: int, phase_time: float, source: Str
 	_lives.modulate.a = 0.3 if blink else 1.0
 	_coins.text = "● %d" % course.coins
 	_magnet.text = "Magnet %d s" % ceili(course.magnet) if course.magnet > 0.0 else ""
+	if course.turbo > 0.0:
+		_magnet.text = "Turbo %d s" % ceili(course.turbo)
 	_source.text = {
 		"demo": "DEMO",
 		"keys": "Tangentbord: A/D byt fil, W hoppa, S ducka, E slå, Shift spring",

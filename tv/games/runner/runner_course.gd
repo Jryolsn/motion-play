@@ -6,7 +6,7 @@ extends RefCounted
 ## Distances are meters along the track. A thing sits at `at`; `ahead(thing)` is how far in
 ## front of the player it is. Lanes are -1 (left), 0, 1 (right) as seen on the TV.
 
-enum Kind { HURDLE, BAR, WALL, CRATE, COIN, GEM, HEART, MAGNET }
+enum Kind { HURDLE, BAR, WALL, CRATE, COIN, GEM, HEART, MAGNET, STAR }
 enum State { PLAYING, OVER }
 
 
@@ -50,6 +50,9 @@ const HIT_SLOWDOWN := 0.5
 ## How far ahead a punch reaches a crate, in meters.
 const PUNCH_REACH := 7.0
 const MAGNET_S := 10.0
+## A star gives turbo: top speed, x3 and smashing through everything.
+const TURBO_S := 5.0
+const TURBO_EXTRA_SPEED := 3.0
 const MAGNET_REACH := 8.0
 const HIT_MARGIN := 0.35
 const PICK_MARGIN := 0.9
@@ -82,8 +85,9 @@ var height := 0.0
 var ducking := false
 var invulnerable := 0.0
 var magnet := 0.0
+var turbo := 0.0
 ## What happened in the last update: "coin", "gem", "heart", "magnet", "smash", "punch",
-## "hit", "jump", "duck", "lane", "faster", "milestone", "over".
+## "hit", "jump", "duck", "lane", "faster", "milestone", "turbo", "over".
 var events := PackedStringArray()
 
 var _points := 0.0
@@ -132,13 +136,16 @@ func update(dt: float, controls: RunnerControls, paused := false) -> void:
 		return
 	invulnerable = maxf(invulnerable - dt, 0.0)
 	magnet = maxf(magnet - dt, 0.0)
+	turbo = maxf(turbo - dt, 0.0)
 	difficulty = clampf(distance / DIFFICULTY_DISTANCE, 0.0, 1.0)
 	_move_player(dt, controls)
 	var target := lerpf(_min_speed(), _max_speed(), clampf(controls.run, 0.0, 1.0))
+	if turbo > 0.0:
+		target = _max_speed() + TURBO_EXTRA_SPEED
 	speed = move_toward(speed, target, (ACCEL if target > speed else DECEL) * dt)
 	var f := speed_factor()
 	var was := multiplier
-	multiplier = 1 + int(f > 0.45) + int(f > 0.75)
+	multiplier = 3 if turbo > 0.0 else 1 + int(f > 0.45) + int(f > 0.75)
 	if multiplier > was:
 		events.append("faster")
 	if controls.punch:
@@ -219,7 +226,11 @@ func _judge(from: float, to: float) -> void:
 				thing.done = true
 				# Knocked over, so the view never ends up inside it.
 				thing.smashed = true
-				if invulnerable <= 0.0:
+				if turbo > 0.0:
+					smashes += 1
+					_points += SMASH_POINTS * multiplier
+					events.append("smash")
+				elif invulnerable <= 0.0:
 					_hit()
 		elif thing.lane == lane() or (magnet > 0.0 and thing.kind == Kind.COIN):
 			if thing.high and height < CLEAR_HEIGHT and magnet <= 0.0:
@@ -270,6 +281,9 @@ func _pick(thing: Thing) -> void:
 		Kind.MAGNET:
 			magnet = MAGNET_S
 			events.append("magnet")
+		Kind.STAR:
+			turbo = TURBO_S
+			events.append("turbo")
 
 
 static func _is_obstacle(kind: int) -> bool:
@@ -333,6 +347,8 @@ func _spawn_row(at: float, gap: float, d: float) -> void:
 				kind = Kind.HEART
 			elif r < 0.13:
 				kind = Kind.MAGNET
+			elif r < 0.155 and d > 0.05:
+				kind = Kind.STAR
 		var coin := _add(kind, coin_lane, z, 0.0)
 		coin.high = _hurdle_near(coin_lane, z)
 

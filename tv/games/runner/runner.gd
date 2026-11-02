@@ -76,13 +76,14 @@ func _game_pose(points: PackedVector3Array, visibility: PackedFloat32Array) -> v
 			_sfx.play("step", -14.0)
 
 
-var _last_pose_ms := 0
+## Game time in seconds (frame deltas), so pose timing also works in tests.
+var _clock := 0.0
+var _last_pose_at := -1.0
 
 
 func _pose_dt() -> float:
-	var now := Time.get_ticks_msec()
-	var dt := clampf((now - _last_pose_ms) / 1000.0, 0.0, 0.2) if _last_pose_ms > 0 else 0.0
-	_last_pose_ms = now
+	var dt := clampf(_clock - _last_pose_at, 0.0, 0.2) if _last_pose_at >= 0.0 else 0.0
+	_last_pose_at = _clock
 	return dt
 
 
@@ -107,7 +108,6 @@ func _controls(delta: float) -> RunnerControls:
 		"keys":
 			return _read_keys()
 		"body":
-			_gestures.tick(delta)
 			return _gestures.controls
 	return _pilot.update(_course, delta)
 
@@ -142,6 +142,7 @@ func _process(delta: float) -> void:
 	if _course == null or _hud == null:
 		return
 	_phase_time += delta
+	_clock += delta
 	var source := _source()
 	var controls := _controls(delta)
 	var paused := source == "body" and not player_in_view()

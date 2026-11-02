@@ -36,7 +36,7 @@ const LANE_HYSTERESIS := 0.05
 ## Shoulders leaning over the hips count this many times a step.
 const LEAN_GAIN := 2.0
 ## A punch: the arm nearly straight and the wrist moving fast.
-const PUNCH_EXTENSION := 0.85
+const PUNCH_EXTENSION := 0.8
 const PUNCH_RELEASE := 0.7
 const PUNCH_SPEED := 1.6
 const PUNCH_COOLDOWN := 0.35
@@ -80,12 +80,6 @@ func update(points: PackedVector3Array, vis: PackedFloat32Array, offset: Vector3
 	_update_lane(points, offset)
 	_update_punch(points, vis, dt)
 	return controls
-
-
-## Called once a frame between poses, so the cadence falls when the steps stop.
-func tick(dt: float) -> void:
-	_time += dt
-	_decay_cadence()
 
 
 func _update_steps(points: PackedVector3Array, vis: PackedFloat32Array, _dt: float) -> void:

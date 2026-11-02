@@ -22,6 +22,7 @@ func _initialize() -> void:
 	GameTests.run(_check)
 	RunnerTests.run(_check)
 	GameTests.smoke(_check, root)
+	RunnerTests.smoke(_check, root)
 	print("Tests done, %d failure(s)" % _failures)
 	quit(1 if _failures > 0 else 0)
 

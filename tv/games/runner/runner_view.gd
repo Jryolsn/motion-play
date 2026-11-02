@@ -98,6 +98,7 @@ func on_event(event: String, course: RunnerCourse) -> void:
 	match event:
 		"hit":
 			_trauma = 1.0
+			_burst(here + Vector3(0, -0.3, -1.0), Color(0.9, 0.9, 0.9), 22, 6.0)
 		"smash":
 			_trauma = maxf(_trauma, 0.45)
 			_burst(here + Vector3(0, -0.4, -2.5), Color(0.6, 0.38, 0.18), 28, 7.0)

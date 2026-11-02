@@ -15,12 +15,17 @@ var _center: Label
 var _sub: Label
 var _flash: Label
 var _hint: Label
+var _prompt: Label
+## Obstacles prompted so far, by id, and how many of each kind.
+var _prompted := {}
+var _prompt_count := {}
 var _source: Label
 var _lanes: Label
 var _moves := {}
 var _speed_back: ColorRect
 var _speed_fill: ColorRect
 var _red: ColorRect
+var _panel: ColorRect
 var _flash_left := 0.0
 var _red_left := 0.0
 var _move_left := {}
@@ -45,9 +50,20 @@ func _init() -> void:
 	_coins.add_theme_color_override("font_color", GOLD)
 	_magnet = _label(40, Vector2(-56, 186), Control.PRESET_TOP_RIGHT)
 	_magnet.add_theme_color_override("font_color", Color(0.85, 0.55, 1.0))
+	_panel = ColorRect.new()
+	_panel.color = Color(0, 0, 0, 0.45)
+	_panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+	_panel.offset_left = -620
+	_panel.offset_right = 620
+	_panel.offset_top = -230
+	_panel.offset_bottom = 230
+	_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_panel)
 	_center = _label(120, Vector2(0, -120), Control.PRESET_CENTER)
-	_sub = _label(48, Vector2(0, 60), Control.PRESET_CENTER)
+	_sub = _label(48, Vector2(0, 80), Control.PRESET_CENTER)
 	_flash = _label(110, Vector2(0, -260), Control.PRESET_CENTER)
+	_prompt = _label(76, Vector2(0, -300), Control.PRESET_CENTER)
+	_prompt.add_theme_color_override("font_color", Color(1, 1, 0.5))
 	_hint = _label(46, Vector2(0, -130), Control.PRESET_CENTER_BOTTOM)
 	_lanes = _label(48, Vector2(56, -150), Control.PRESET_BOTTOM_LEFT)
 	var x := 56.0
@@ -159,6 +175,7 @@ func show_state(course: RunnerCourse, phase: int, phase_time: float, source: Str
 		_moves[move].modulate = Color(1, 1, 0.4) if lit else Color(1, 1, 1, 0.35)
 		_moves[move].visible = running
 
+	_show_prompt(course, running and not paused, phase_time)
 	_hint.text = ""
 	if running and body and gestures.controls.run < 0.15 and not paused:
 		_hint.text = "Spring på stället för att öka farten!"
@@ -177,8 +194,44 @@ func show_state(course: RunnerCourse, phase: int, phase_time: float, source: Str
 		_center.text = "Paus" if paused else ""
 		_sub.text = ""
 
+	_panel.visible = phase != 1
 	_flash_left = maxf(_flash_left - delta * 1.4, 0.0)
 	_flash.modulate.a = clampf(_flash_left * 2.0, 0.0, 1.0)
 	_flash.scale = Vector2.ONE * (1.0 + (1.0 - _flash_left) * 0.15)
 	_red_left = maxf(_red_left - delta, 0.0)
 	_red.color.a = _red_left * 0.7
+
+
+const PROMPTS := {
+	RunnerCourse.Kind.HURDLE: "HOPPA!",
+	RunnerCourse.Kind.BAR: "DUCKA!",
+	RunnerCourse.Kind.WALL: "BYT FIL!",
+	RunnerCourse.Kind.CRATE: "SLÅ!",
+}
+## Each obstacle kind is called out this many times per round.
+const PROMPTS_PER_KIND := 3
+
+
+## Calls out what to do about the next obstacle in the player's lane, for the first few of
+## each kind.
+func _show_prompt(course: RunnerCourse, running: bool, phase_time: float) -> void:
+	_prompt.text = ""
+	if not running:
+		return
+	var next: RunnerCourse.Thing = null
+	for thing in course.things:
+		var z := course.ahead(thing)
+		if thing.done or thing.kind > RunnerCourse.Kind.CRATE or thing.lane != course.lane_target:
+			continue
+		if z > 0.0 and z < course.speed * 1.4 + 3.0 and (next == null or z < course.ahead(next)):
+			next = thing
+	if next == null:
+		return
+	if not _prompted.has(next.id):
+		var count: int = _prompt_count.get(next.kind, 0)
+		if count >= PROMPTS_PER_KIND:
+			return
+		_prompt_count[next.kind] = count + 1
+		_prompted[next.id] = true
+	_prompt.text = PROMPTS[next.kind]
+	_prompt.modulate.a = 0.75 + 0.25 * sin(phase_time * 10.0)

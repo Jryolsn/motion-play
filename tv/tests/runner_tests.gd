@@ -2,6 +2,7 @@ extends RefCounted
 ## Runner checks (course rules, autopilot, body gestures), run from run_tests.gd.
 
 const K := RunnerCourse.Kind
+const FakeStage := preload("res://tests/fake_stage.gd")
 
 
 static func run(check: Callable) -> void:
@@ -257,3 +258,38 @@ static func _test_gestures(check: Callable) -> void:
 	for i in 10:
 		g.update(hold, vis, Vector3.ZERO, dt)
 	check.call(not g.controls.punch, "holding the arm out punches only once")
+
+
+## The whole game on a live fake stage: jogging on the spot starts a round and the body
+## drives it.
+static func smoke(check: Callable, root: Node) -> void:
+	var stage := FakeStage.new()
+	stage.live = true
+	root.add_child(stage)
+	var game := (load("res://games/runner/runner.gd") as GDScript).new() as MotionGame
+	game.stage = stage
+	stage.add_child(game)
+	if game.ui == null:
+		game._ready()
+	var vis := PackedFloat32Array()
+	var stand := _standing()
+	for i in 20:
+		stage.pose_updated.emit(stand, vis)
+		game._process(1.0 / 30.0)
+	check.call(game._phase == game.Phase.READY, "the runner waits for the player")
+	for i in 150:
+		var phase := sin(i / 30.0 * PI * 3.0)
+		stage.pose_updated.emit(_lift_knee(stand, 0 if phase > 0 else 1, absf(phase) * 0.25), vis)
+		game._process(1.0 / 30.0)
+	check.call(game._phase == game.Phase.RUN and game._course.distance > 20.0,
+		"jogging starts the runner and moves it (%.0f m)" % game._course.distance)
+	check.call(game._course.speed > RunnerCourse.MIN_SPEED.x + 2.0, "jogging speeds the runner up")
+	stage.in_view = false
+	var d: float = game._course.distance
+	game._process(0.5)
+	check.call(game._course.distance == d, "the runner pauses while the player is out of view")
+	game._game_restart()
+	game._process(0.1)
+	check.call(game._phase == game.Phase.READY, "OK goes back to the start screen")
+	game.free()
+	stage.free()

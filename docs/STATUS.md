@@ -53,7 +53,7 @@ What to test on the devices (TV app plus phone app as before):
 4. Step or lean left/right: the lane dots and the view move one lane. Check that left/right match your own sides.
 5. Punch towards the TV with a straight arm: the crate in your lane breaks.
 6. Game over after three hits; the record is saved; run on the spot or jump to play again. OK on the remote restarts.
-7. Performance: fps on the TV (the debug corner is hidden in this game; switch to another game with left/right to see the fps there, or note stutter). Sound and music play.
+7. Performance: fps on the TV is at the end of the debug line (see 8). Sound and music play.
 
 8. While the phone is live, the bottom right shows a stick figure of you and a debug line: steps per second, sideways offset from home (lane change at ±0.23 m) and height in % of standing (duck below 82 %). Use it to tune the values below.
 

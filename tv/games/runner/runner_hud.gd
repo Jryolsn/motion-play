@@ -196,8 +196,9 @@ func show_state(course: RunnerCourse, phase: int, phase_time: float, source: Str
 	var body := source == "body"
 	_figure.visible = body
 	_debug.visible = body
-	_debug.text = "%.1f steg/s · sida %+.2f m · höjd %d %%" % [
-		gestures.cadence, gestures.lateral, roundi(gestures.height_ratio * 100.0)]
+	_debug.text = "%.1f steg/s · sida %+.2f m · höjd %d %% · %d fps" % [
+		gestures.cadence, gestures.lateral, roundi(gestures.height_ratio * 100.0),
+		Engine.get_frames_per_second()]
 	_figure.color = Color(1, 1, 0.4) if course.ducking or gestures.in_air else Color(0.5, 1.0, 0.6)
 	_lanes.visible = body or source == "keys"
 	_lanes.text = ["◀ ●   ▶", "◀  ●  ▶", "◀   ● ▶"][course.lane_target + 1]

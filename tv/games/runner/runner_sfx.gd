@@ -8,6 +8,8 @@ const VOICES := 6
 const BPM := 132.0
 
 var _sounds := {}
+## Synthesized once per app run, so switching back to the game is instant.
+static var _cache := {}
 var _voices: Array[AudioStreamPlayer] = []
 var _next_voice := 0
 var _music: AudioStreamPlayer
@@ -17,6 +19,25 @@ var _rng := RandomNumberGenerator.new()
 
 func _init() -> void:
 	_rng.seed = 7
+	if _cache.is_empty():
+		_synthesize()
+	_sounds = _cache
+	for i in VOICES:
+		var voice := AudioStreamPlayer.new()
+		add_child(voice)
+		_voices.append(voice)
+	_music = AudioStreamPlayer.new()
+	_music.stream = _cache["music"]
+	_music.volume_db = -8.0
+	add_child(_music)
+	_wind = AudioStreamPlayer.new()
+	_wind.stream = _cache["wind"]
+	_wind.volume_db = -60.0
+	add_child(_wind)
+
+
+func _synthesize() -> void:
+	_sounds = _cache
 	_sounds["coin"] = _tones([1318.5, 1975.5], 0.07, 0.35)
 	_sounds["gem"] = _tones([1046.5, 1318.5, 1568.0, 2093.0], 0.06, 0.35)
 	_sounds["heart"] = _tones([523.3, 659.3, 784.0, 1046.5], 0.08, 0.4)
@@ -33,21 +54,11 @@ func _init() -> void:
 	_sounds["go"] = _tones([523.3, 784.0, 1046.5], 0.12, 0.4)
 	_sounds["over"] = _tones([659.3, 523.3, 440.0, 329.6], 0.16, 0.4)
 	_sounds["record"] = _tones([784.0, 988.0, 1175.0, 1568.0, 1975.5], 0.09, 0.4)
-	for i in VOICES:
-		var voice := AudioStreamPlayer.new()
-		add_child(voice)
-		_voices.append(voice)
-	_music = AudioStreamPlayer.new()
-	_music.stream = _music_loop()
-	_music.volume_db = -8.0
-	add_child(_music)
-	_wind = AudioStreamPlayer.new()
+	_sounds["music"] = _music_loop()
 	var wind := _noise(2.0, 1.0, 0.0)
 	wind.loop_mode = AudioStreamWAV.LOOP_FORWARD
 	wind.loop_end = int(RATE * 2.0)
-	_wind.stream = wind
-	_wind.volume_db = -60.0
-	add_child(_wind)
+	_sounds["wind"] = wind
 
 
 func play(sound: String, volume_db := 0.0) -> void:

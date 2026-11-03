@@ -15,9 +15,11 @@ const BUILDINGS := 28
 const BUILDING_GAP := 9.0
 const LAMPS := 14
 const LAMP_GAP := 18.0
+const MOBILE_3D_SCALE := 0.7
 
 var environment: Environment
-var _sky: ProceduralSkyMaterial
+var _sky: Gradient
+var _sky_step := -1
 var camera: Camera3D
 
 var _course: RunnerCourse
@@ -51,10 +53,18 @@ func _init() -> void:
 	add_child(camera)
 	_speed_lines = _make_speed_lines()
 	camera.add_child(_speed_lines)
+	camera.add_child(_make_sky())
 
 
 func _ready() -> void:
 	camera.make_current()
+	# The TV GPU is weak: render the 3D world at lower resolution, the HUD stays sharp.
+	if OS.has_feature("mobile"):
+		get_viewport().scaling_3d_scale = MOBILE_3D_SCALE
+
+
+func _exit_tree() -> void:
+	get_viewport().scaling_3d_scale = 1.0
 
 
 ## Starts showing a new course.
@@ -208,7 +218,7 @@ func _burst(at: Vector3, color: Color, amount: int, speed: float, size := 0.12) 
 	var p := CPUParticles3D.new()
 	var box := BoxMesh.new()
 	box.size = Vector3.ONE * size
-	var mat := StandardMaterial3D.new()
+	var mat := _new_mat()
 	mat.albedo_color = color
 	mat.emission_enabled = true
 	mat.emission = color * 0.4
@@ -235,7 +245,7 @@ func _make_speed_lines() -> CPUParticles3D:
 	var p := CPUParticles3D.new()
 	var line := BoxMesh.new()
 	line.size = Vector3(0.015, 0.015, 1.6)
-	var mat := StandardMaterial3D.new()
+	var mat := _new_mat()
 	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	mat.albedo_color = Color(1, 1, 1, 0.45)
@@ -262,16 +272,8 @@ func _make_speed_lines() -> CPUParticles3D:
 
 func _build_environment() -> void:
 	environment = Environment.new()
-	var sky_mat := ProceduralSkyMaterial.new()
-	_sky = sky_mat
-	sky_mat.sky_top_color = Color(0.25, 0.5, 0.95)
-	sky_mat.sky_horizon_color = Color(0.85, 0.75, 0.65)
-	sky_mat.ground_horizon_color = Color(0.85, 0.75, 0.65)
-	sky_mat.ground_bottom_color = Color(0.3, 0.3, 0.3)
-	var sky := Sky.new()
-	sky.sky_material = sky_mat
-	environment.background_mode = Environment.BG_SKY
-	environment.sky = sky
+	environment.background_mode = Environment.BG_COLOR
+	environment.background_color = Color(0.85, 0.75, 0.65)
 	environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	environment.ambient_light_color = Color(0.85, 0.85, 0.95)
 	environment.ambient_light_energy = 0.55
@@ -301,7 +303,7 @@ func _build_track() -> void:
 				c = Color(0.8, 0.6, 0.1)
 			img.set_pixel(x, y, c)
 	var tex := ImageTexture.create_from_image(img)
-	_track_mat = StandardMaterial3D.new()
+	_track_mat = _new_mat()
 	_track_mat.albedo_texture = tex
 	_track_mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	_track_mat.uv1_scale = Vector3(1, TRACK_LENGTH / TILE, 1)
@@ -312,7 +314,7 @@ func _build_track() -> void:
 	track.mesh = plane
 	track.position = Vector3(0, 0, -TRACK_LENGTH * 0.5 + 10.0)
 	add_child(track)
-	var grass_mat := StandardMaterial3D.new()
+	var grass_mat := _new_mat()
 	grass_mat.albedo_color = Color(0.35, 0.55, 0.3)
 	for side in [-1, 1]:
 		var grass := MeshInstance3D.new()
@@ -332,9 +334,9 @@ func _build_scenery() -> void:
 		_buildings.append(b)
 		_building_at.append(i * BUILDING_GAP * 0.5)
 		_shape_building(b)
-	var pole_mat := StandardMaterial3D.new()
+	var pole_mat := _new_mat()
 	pole_mat.albedo_color = Color(0.25, 0.25, 0.28)
-	var lamp_mat := StandardMaterial3D.new()
+	var lamp_mat := _new_mat()
 	lamp_mat.albedo_color = Color(1, 0.95, 0.7)
 	lamp_mat.emission_enabled = true
 	lamp_mat.emission = Color(1, 0.9, 0.6)
@@ -364,7 +366,7 @@ func _shape_building(b: MeshInstance3D) -> void:
 	var box := b.mesh as BoxMesh
 	var height := _rng.randf_range(4.0, 16.0)
 	box.size = Vector3(_rng.randf_range(4.0, 7.0), height, _rng.randf_range(4.0, 8.0))
-	var mat := StandardMaterial3D.new()
+	var mat := _new_mat()
 	var palette := [Color(0.85, 0.55, 0.45), Color(0.6, 0.7, 0.85), Color(0.9, 0.8, 0.55),
 		Color(0.65, 0.8, 0.65), Color(0.8, 0.65, 0.8), Color(0.75, 0.75, 0.78)]
 	mat.albedo_color = palette[_rng.randi_range(0, palette.size() - 1)]
@@ -425,7 +427,7 @@ static func _box(size: Vector3, material: Material) -> BoxMesh:
 
 
 static func _mat(color: Color, glow := 0.0) -> StandardMaterial3D:
-	var m := StandardMaterial3D.new()
+	var m := _new_mat()
 	m.albedo_color = color
 	if glow > 0.0:
 		m.emission_enabled = true
@@ -438,7 +440,7 @@ static func _striped(a: Color, b: Color) -> StandardMaterial3D:
 	for x in 16:
 		for y in 2:
 			img.set_pixel(x, y, a if (x / 2) % 2 == 0 else b)
-	var m := StandardMaterial3D.new()
+	var m := _new_mat()
 	m.albedo_texture = ImageTexture.create_from_image(img)
 	m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
 	return m
@@ -450,7 +452,7 @@ static func _crate_material() -> StandardMaterial3D:
 		for y in 32:
 			var edge := x < 3 or y < 3 or x > 28 or y > 28 or absi(x - y) < 2 or absi(x + y - 31) < 2
 			img.set_pixel(x, y, Color(0.45, 0.28, 0.12) if edge else Color(0.72, 0.5, 0.26))
-	var m := StandardMaterial3D.new()
+	var m := _new_mat()
 	m.albedo_texture = ImageTexture.create_from_image(img)
 	return m
 
@@ -464,7 +466,44 @@ const SKIES := [
 ]
 
 
+## A gradient card behind everything instead of a procedural sky, which redraws its
+## radiance map on every color change.
+func _make_sky() -> MeshInstance3D:
+	_sky = Gradient.new()
+	_sky.offsets = PackedFloat32Array([0.0, 0.55, 1.0])
+	_sky.colors = PackedColorArray([SKIES[0][0], SKIES[0][1], SKIES[0][1]])
+	var tex := GradientTexture2D.new()
+	tex.gradient = _sky
+	tex.width = 1
+	tex.height = 64
+	tex.fill_from = Vector2(0, 0)
+	tex.fill_to = Vector2(0, 1)
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.disable_fog = true
+	mat.albedo_texture = tex
+	var quad := QuadMesh.new()
+	quad.size = Vector2(700, 360)
+	quad.material = mat
+	var card := MeshInstance3D.new()
+	card.mesh = quad
+	card.position = Vector3(0, 0, -132)
+	return card
+
+
+## Lit materials shaded per vertex: much cheaper on the TV GPU and the meshes are simple.
+static func _new_mat() -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_PER_VERTEX
+	return m
+
+
 func _tint_sky(distance: float) -> void:
+	# Small steps are invisible; skip re-uploading the gradient every frame.
+	var step := int(distance / 6.0)
+	if step == _sky_step:
+		return
+	_sky_step = step
 	var t := fmod(distance / SKY_STEP, 4.0)
 	# 0 -> 1 -> 2 -> 1 -> 0 ...
 	var pos := t if t <= 2.0 else 4.0 - t
@@ -474,8 +513,7 @@ func _tint_sky(distance: float) -> void:
 	var b: Array = SKIES[i + 1]
 	var top: Color = a[0].lerp(b[0], f)
 	var horizon: Color = a[1].lerp(b[1], f)
-	_sky.sky_top_color = top
-	_sky.sky_horizon_color = horizon
-	_sky.ground_horizon_color = horizon
+	_sky.colors = PackedColorArray([top, horizon, horizon])
+	environment.background_color = horizon
 	environment.fog_light_color = horizon
 	environment.ambient_light_color = a[2].lerp(b[2], f)

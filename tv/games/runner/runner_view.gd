@@ -92,7 +92,7 @@ func show_course(course: RunnerCourse, delta: float, running: bool) -> void:
 	var jitter := Vector3(_rng.randf_range(-1, 1), _rng.randf_range(-1, 1), 0) * shake * 0.25
 	camera.position = Vector3(lane_x * LW, lerpf(EYE, DUCK_EYE, _duck) + course.height + absf(bob) - sin(_land * PI) * 0.12, 0) + jitter
 	camera.rotation = Vector3(
-		-0.06 - course.height * 0.05 + _rng.randf_range(-1, 1) * shake * 0.04,
+		-0.06 - course.height * 0.05 - _duck * 0.06 + _rng.randf_range(-1, 1) * shake * 0.04,
 		0.0,
 		(course.player_x - course.lane_target) * 0.05 + sin(_bob * 0.5) * 0.008 * sf
 	)

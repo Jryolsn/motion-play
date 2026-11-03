@@ -65,6 +65,7 @@ static func _test_obstacles(check: Callable) -> void:
 	course._add(K.HURDLE, 0, 5.0, 0.3)
 	_run_for(course, 3.0, controls)
 	check.call(course.hits == 1 and course.lives == RunnerCourse.LIVES - 1, "running into a hurdle costs a life")
+	check.call(course.last_hit_kind == K.HURDLE, "the hit remembers what it was")
 
 	course = _empty_course()
 	course._add(K.HURDLE, 0, course.speed * 0.4, 0.3)

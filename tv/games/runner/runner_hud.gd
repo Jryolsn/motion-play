@@ -152,7 +152,13 @@ func on_event(event: String, course: RunnerCourse) -> void:
 			_coin_pulse = 1.0
 		"hit":
 			_red_left = 0.5
-			flash_message("AJ!" if course.lives > 0 else "", RED)
+			var tip: String = {
+				RunnerCourse.Kind.HURDLE: "Hoppa!",
+				RunnerCourse.Kind.BAR: "Ducka!",
+				RunnerCourse.Kind.WALL: "Byt fil!",
+				RunnerCourse.Kind.CRATE: "Slå!",
+			}.get(course.last_hit_kind, "")
+			flash_message("AJ! " + tip if course.lives > 0 else "", RED)
 		"smash":
 			flash_message("+%d" % (RunnerCourse.SMASH_POINTS * course.multiplier), GOLD)
 			_move_left["SLÅ"] = 0.6

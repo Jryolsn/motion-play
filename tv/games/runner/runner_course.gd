@@ -86,6 +86,8 @@ var ducking := false
 var invulnerable := 0.0
 var magnet := 0.0
 var turbo := 0.0
+## Kind of the obstacle in the last hit, so the HUD can say what would have worked.
+var last_hit_kind := -1
 ## What happened in the last update: "coin", "gem", "heart", "magnet", "smash", "punch",
 ## "hit", "jump", "duck", "lane", "faster", "milestone", "turbo", "over".
 var events := PackedStringArray()
@@ -231,6 +233,7 @@ func _judge(from: float, to: float) -> void:
 					_points += SMASH_POINTS * multiplier
 					events.append("smash")
 				elif invulnerable <= 0.0:
+					last_hit_kind = thing.kind
 					_hit()
 		elif thing.lane == lane() or (magnet > 0.0 and thing.kind == Kind.COIN):
 			if thing.high and height < CLEAR_HEIGHT and magnet <= 0.0:

@@ -66,6 +66,8 @@ What to test on the devices (TV app plus phone app as before):
 | #32 | Start on a jump too, gesture debug line, noisy jogging test |
 | #33 | Star pickup: 5 s turbo (top speed, x3, smash through obstacles) |
 | #34 | fps in the debug line |
+| #35 | Eased lane switches, landing dip, coin counter pulse |
+| #36 | "FART" label on the speed bar, "NYTT REKORD!" when you pass your best mid-run |
 
 Tuning guesses to check: step threshold (`RunnerGestures.STEP_THRESHOLD`), cadence range (1.2-3.6 steps/s), jump height (0.1 m), duck ratio (0.82), lane step (0.35 m), punch speed (1.6 m/s), course speeds (3.5-16 m/s).
 

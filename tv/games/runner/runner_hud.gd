@@ -33,6 +33,8 @@ var _red_left := 0.0
 var _move_left := {}
 var _last_ms := 0
 var _coin_pulse := 0.0
+## Whether this round already passed the old record.
+var _passed_record := false
 
 
 func _init() -> void:
@@ -100,6 +102,13 @@ func _init() -> void:
 	_speed_fill.position = Vector2(4, 4)
 	_speed_fill.size = Vector2(0, 18)
 	_speed_back.add_child(_speed_fill)
+	var speed_label := Label.new()
+	speed_label.text = "FART"
+	speed_label.add_theme_font_size_override("font_size", 28)
+	speed_label.add_theme_constant_override("outline_size", 6)
+	speed_label.add_theme_color_override("font_outline_color", Color.BLACK)
+	speed_label.position = Vector2(-90, -8)
+	_speed_back.add_child(speed_label)
 
 
 func _label(size: int, at: Vector2, preset := Control.PRESET_TOP_LEFT) -> Label:
@@ -173,6 +182,11 @@ func show_state(course: RunnerCourse, phase: int, phase_time: float, source: Str
 	var delta := clampf((now - _last_ms) / 1000.0, 0.0, 0.1) if _last_ms > 0 else 0.016
 	_last_ms = now
 	var running := phase == 1
+	if not running:
+		_passed_record = false
+	elif not _passed_record and not top.is_empty() and course.score > top[0]:
+		_passed_record = true
+		flash_message("NYTT REKORD!", GOLD)
 	var over := phase == 2
 
 	_score.text = "%d" % course.score

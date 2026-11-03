@@ -1,11 +1,11 @@
 # Status
 
-Last updated: 2026-11-02
+Last updated: 2026-11-03
 
 ## Current state
 
 - Phone app: tracks the pose and sends packets at 30 Hz over UDP (`docs/pose-protocol.md`). Finds the TV from its broadcast beacon, remembers its IP, and can connect manually by IP.
-- TV app: receives live poses on port 5005 and broadcasts a discovery beacon on port 5006. Falls back to the recorded pose (`tv/recordings/sample.mpose`) when no live data has arrived for 2 s. Mirrors the avatar by default. Moves the avatar sideways, up (jump) and forward/back with the player, each axis switchable in `BodyMotionSettings`.
+- TV app: receives live poses on port 5005 and broadcasts a discovery beacon on port 5006. Falls back to the recorded pose (`tv/recordings/sample.mpose`) when no live data has arrived for 2 s. Starts in the first-person runner "Spring!" (`tv/games/runner/`); left/right on the remote switches to the avatar games. Mirrors the avatar by default. Moves the avatar sideways, up (jump) and forward/back with the player, each axis switchable in `BodyMotionSettings`.
 
 ## Untested on devices
 
@@ -93,8 +93,9 @@ Built without any device testing; everything below has only passed CI. All merge
 
 ## Next
 
-1. Device test of finger tracking and the overnight PRs (see above).
-2. Tune room movement per game (`camera_fov`, gains, smoothing) as games need it.
-3. Test that discovery works without entering the IP (broadcast beacon).
-4. Performance tuning and launcher visibility on the TV device.
-5. QR pairing as a fallback if broadcasts are blocked on some networks.
+1. Play "Spring!" on the devices and tune the gestures from the debug line (see the runner section). If steps aren't picked up, lower `RunnerGestures.STEP_THRESHOLD`; if lanes switch by themselves, raise `LANE_STEP`; if punches misfire, raise `PUNCH_SPEED`.
+2. Device test of finger tracking and the overnight PRs (see above).
+3. Tune room movement per game (`camera_fov`, gains, smoothing) as games need it.
+4. Test that discovery works without entering the IP (broadcast beacon).
+5. Performance tuning and launcher visibility on the TV device.
+6. QR pairing as a fallback if broadcasts are blocked on some networks.

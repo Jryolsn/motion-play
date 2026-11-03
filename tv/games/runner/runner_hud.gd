@@ -215,9 +215,13 @@ func show_state(course: RunnerCourse, phase: int, phase_time: float, source: Str
 	}.get(source, "")
 
 	var sf := course.speed_factor()
+	# On the start screen the bar shows how hard the body runs, so the player sees it counts.
+	var waiting_body := phase == 0 and source == "body"
+	if waiting_body:
+		sf = gestures.controls.run
 	_speed_fill.size.x = 632.0 * sf
 	_speed_fill.color = Color(0.3, 0.9, 0.4).lerp(GOLD, sf * 2.0) if sf < 0.5 else GOLD.lerp(RED, sf * 2.0 - 1.0)
-	_speed_back.visible = running
+	_speed_back.visible = running or waiting_body
 
 	var body := source == "body"
 	_figure.visible = body

@@ -24,7 +24,7 @@ const EDGE := 0.03
 ## Hips closer than this to a side edge, as a share of the frame width.
 const SIDE_EDGE := 0.15
 ## Nose to ankles shorter than this share of the frame height means the player is far away.
-const MIN_BODY_HEIGHT := 0.4
+const MIN_BODY_HEIGHT := 0.25
 ## A hint must hold this long before it shows or goes, so it does not flicker.
 const HOLD_S := 0.6
 

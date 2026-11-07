@@ -75,9 +75,10 @@ func _set_phase(phase: Phase) -> void:
 
 func _game_pose(points: PackedVector3Array, visibility: PackedFloat32Array) -> void:
 	if _is_live():
-		_gestures.update(points, visibility, stage.player_offset, _pose_dt())
+		_gestures.update(points, visibility, stage.player_offset, _pose_dt(),
+			stage.image_landmarks, stage.image_aspect)
 		if _hud != null:
-			_hud.set_pose(points)
+			_hud.set_pose(points, stage.image_landmarks, stage.image_aspect)
 		if _gestures.controls.step and _phase == Phase.RUN:
 			_sfx.play("step", -14.0)
 

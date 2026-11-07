@@ -57,6 +57,10 @@ var _from_offset := Vector3.ZERO
 var _to_offset := Vector3.ZERO
 var _in_jump := false
 var _avatar: Node3D
+## The shown packet's image landmarks (x in frame heights, not mirrored) and frame aspect,
+## for games that care where the player is in the camera's frame.
+var image_landmarks := PackedVector2Array()
+var image_aspect := 0.0
 ## Newest packet from the phone, not yet shown.
 var _live_packet: PosePacket
 ## Packet most recently applied to the avatar.
@@ -301,6 +305,8 @@ func _take(packet: PosePacket) -> void:
 		if dt > 0.5:
 			dt = 0.0
 	_shown_packet = packet
+	image_landmarks = packet.image_landmarks
+	image_aspect = packet.image_aspect
 	var points := _filter.filter(packet.landmarks, dt)
 	_visibility = packet.visibility
 	if not settings.allow_turning:

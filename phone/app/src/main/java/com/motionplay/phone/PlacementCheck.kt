@@ -22,7 +22,7 @@ object PlacementCheck {
     private val FEET = 27..32
     private const val EDGE_MARGIN = 0.02f
     private const val MAX_BODY_HEIGHT = 0.92f
-    private const val MIN_BODY_HEIGHT = 0.4f
+    private const val MIN_BODY_HEIGHT = 0.25f
     private const val MAX_CENTER_OFFSET = 0.25f
     /** Lean that still counts as upright, in degrees. */
     const val MAX_TILT = 12.0

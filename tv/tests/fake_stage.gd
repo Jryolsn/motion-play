@@ -8,6 +8,8 @@ var settings := BodyMotionSettings.new()
 var body_offset := Vector3.ZERO
 var player_offset := Vector3.ZERO
 var in_view := true
+var image_landmarks := PackedVector2Array()
+var image_aspect := 0.0
 var live := false
 var world := WorldEnvironment.new()
 

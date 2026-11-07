@@ -48,6 +48,8 @@ func _synthesize() -> void:
 	_sounds["punch"] = _noise(0.1, 0.25, 0.4)
 	_sounds["smash"] = _crash(0.35, 0.6)
 	_sounds["hit"] = _thud(0.45, 0.8)
+	_sounds["barrier_hit"] = _thud(0.2, 0.7)
+	_sounds["barrier_break"] = _crash(0.8, 0.9)
 	_sounds["step"] = _noise(0.035, 0.08, 0.7)
 	_sounds["faster"] = _sweep(400.0, 1200.0, 0.3, 0.3)
 	_sounds["milestone"] = _tones([784.0, 1046.5, 1318.5, 1568.0], 0.08, 0.4)

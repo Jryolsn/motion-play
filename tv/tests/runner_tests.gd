@@ -12,6 +12,9 @@ static func run(check: Callable) -> void:
 	_test_pickups(check)
 	_test_speed(check)
 	_test_gestures(check)
+	_test_framed_gestures(check)
+	_test_barrier(check)
+	_test_full_rows(check)
 
 
 ## A course with nothing on it except what the test adds.
@@ -38,7 +41,7 @@ static func _test_autopilot(check: Callable) -> void:
 			for thing in course.things:
 				kinds[thing.kind] = true
 		check.call(course.hits == 0 and course.state == RunnerCourse.State.PLAYING,
-			"autopilot runs 150 s without a hit (seed %d: %d hits, %.0f m)" % [seed_value, course.hits, course.distance])
+			"autopilot runs 150 s without a hit (seed %d: %d hits, %.0f m, last %d)" % [seed_value, course.hits, course.distance, course.last_hit_kind])
 		check.call(course.coins > 30 and course.smashes > 0,
 			"autopilot collects coins and smashes crates (%d coins, %d smashed)" % [course.coins, course.smashes])
 		check.call(kinds.has(K.WALL) and kinds.has(K.BAR) and kinds.has(K.HURDLE) and kinds.has(K.CRATE),
@@ -48,6 +51,8 @@ static func _test_autopilot(check: Callable) -> void:
 
 static func _test_standing_still(check: Callable) -> void:
 	var course := RunnerCourse.new(5)
+	# A barrier would stop the track for good.
+	course._next_barrier_at = 1e9
 	var still := RunnerControls.new()
 	var seconds := 0.0
 	while course.state == RunnerCourse.State.PLAYING and seconds < 300.0:
@@ -144,7 +149,7 @@ static func _test_pickups(check: Callable) -> void:
 	_run_for(course, 3.0, controls)
 	check.call(course.hits == 0 and course.smashes == 2 and course.multiplier == 3,
 		"turbo smashes through everything at x3 (%d hits, %d smashed)" % [course.hits, course.smashes])
-	_run_for(course, 3.0, controls)
+	_run_for(course, RunnerCourse.TURBO_S, controls)
 	check.call(course.turbo == 0.0, "turbo runs out")
 
 
@@ -334,3 +339,106 @@ static func smoke(check: Callable, root: Node) -> void:
 	check.call(game._phase == game.Phase.READY, "OK goes back to the start screen")
 	game.free()
 	stage.free()
+
+
+## Image landmarks of a player standing with the hips at u (0 left edge of the frame, not
+## mirrored), the right knee raised by lift torso lengths.
+static func _image(u: float, lift := 0.0, aspect := 0.75) -> PackedVector2Array:
+	var image := PackedVector2Array()
+	image.resize(33)
+	for i in 33:
+		image[i] = Vector2(u * aspect, 0.5)
+	for i in [11, 12]:
+		image[i].y = 0.3
+	for i in [23, 24]:
+		image[i].y = 0.5
+	image[25].y = 0.65
+	image[26].y = 0.65 - lift * 0.2
+	image[0].y = 0.2
+	return image
+
+
+static func _test_framed_gestures(check: Callable) -> void:
+	var dt := 1.0 / 30.0
+	var vis := PackedFloat32Array()
+	var stand := _standing()
+	var lanes := {0.5: [0, false], 0.3: [1, false], 0.7: [-1, false], 0.05: [1, true], 0.97: [-1, true]}
+	for u in lanes:
+		var g := RunnerGestures.new()
+		for i in 10:
+			g.update(stand, vis, Vector3.ZERO, dt, _image(u), 0.75)
+		check.call(g.controls.lane == lanes[u][0] and g.controls.grass == lanes[u][1],
+			"framed lane at u=%.2f is %d, grass %s" % [u, lanes[u][0], lanes[u][1]])
+	# Calm running swings the legs little, fast running a lot, at about the same cadence.
+	var calm := RunnerGestures.new()
+	for i in 90:
+		calm.update(stand, vis, Vector3.ZERO, dt, _image(0.5, 0.3 * sin(i * dt * TAU * 1.35)), 0.75)
+		calm.controls.consume()
+	check.call(calm.controls.run > 0.05 and calm.controls.run < 0.4, "calm running is a slow run (%.2f)" % calm.controls.run)
+	var g := RunnerGestures.new()
+	var steps := 0
+	for i in 90:
+		var lift := 1.0 * sin(i * dt * TAU * 1.35)
+		g.update(stand, vis, Vector3.ZERO, dt, _image(0.5, lift), 0.75)
+		if g.controls.step:
+			steps += 1
+		g.controls.consume()
+	check.call(steps >= 6 and g.controls.run > 0.8, "fast leg swings in the frame count as sprinting (%d steps)" % steps)
+	check.call(not g.controls.stopped, "running is not stopped")
+	for i in 20:
+		g.update(stand, vis, Vector3.ZERO, dt, _image(0.5), 0.75)
+	check.call(not g.controls.stopped, "a short pause still coasts")
+	for i in 60:
+		g.update(stand, vis, Vector3.ZERO, dt, _image(0.5), 0.75)
+	check.call(g.controls.stopped, "standing still for a while stops")
+	var course := _empty_course()
+	_run_for(course, 8.0, g.controls)
+	check.call(course.speed == 0.0, "the course stops when the player stops")
+	# Small knee wobble is not a step.
+	var still := RunnerGestures.new()
+	var wobble := 0
+	for i in 90:
+		still.update(stand, vis, Vector3.ZERO, dt, _image(0.5, 0.08 * sin(i * 0.7)), 0.75)
+		if still.controls.step:
+			wobble += 1
+		still.controls.consume()
+	check.call(wobble == 0, "knee wobble in the frame is not a step")
+
+
+static func _test_barrier(check: Callable) -> void:
+	var course := _empty_course()
+	course._next_barrier_at = 1e9
+	var wall := course._add(RunnerCourse.Kind.BARRIER, 0, 30.0, 0.6)
+	var controls := RunnerControls.new()
+	controls.run = 1.0
+	_run_for(course, 6.0, controls)
+	check.call(course.blocked and course.speed == 0.0 and absf(course.ahead(wall) - RunnerCourse.BARRIER_STOP) < 0.01,
+		"a barrier stops the player in front of it")
+	for i in RunnerCourse.BARRIER_HITS - 1:
+		controls.punch = true
+		_run_for(course, 0.1, controls)
+	check.call(not wall.done and wall.hits == RunnerCourse.BARRIER_HITS - 1, "a barrier holds until the last punch")
+	controls.punch = true
+	_run_for(course, 2.0, controls)
+	check.call(wall.done and not course.blocked and course.lives == RunnerCourse.LIVES and course.ahead(wall) < 0.0,
+		"the last punch breaks the barrier and the player runs on")
+
+
+static func _test_full_rows(check: Callable) -> void:
+	var course := RunnerCourse.new(3)
+	var full := 0
+	var rows := {}
+	while course.distance < 1500.0:
+		course.distance += 10.0
+		course._spawn_ahead()
+	for thing in course.things:
+		if thing.kind <= RunnerCourse.Kind.CRATE:
+			var key := "%.1f" % thing.at
+			rows[key] = rows.get(key, []) + [thing.kind]
+	for key in rows:
+		var kinds: Array = rows[key]
+		if kinds.size() == 3 and kinds[0] == kinds[1] and kinds[1] == kinds[2] and kinds[0] != RunnerCourse.Kind.WALL:
+			full += 1
+	var barriers := course.things.filter(func(t: RunnerCourse.Thing) -> bool: return t.kind == RunnerCourse.Kind.BARRIER)
+	check.call(full >= 3, "some rows have the same obstacle in all lanes (%d)" % full)
+	check.call(barriers.size() >= 2, "barriers show up along the course (%d)" % barriers.size())

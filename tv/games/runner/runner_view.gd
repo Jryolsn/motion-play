@@ -16,6 +16,8 @@ const BUILDING_GAP := 9.0
 const LAMPS := 14
 const LAMP_GAP := 18.0
 const MOBILE_3D_SCALE := 0.7
+## Coins closer than this fly towards the player while the magnet is on.
+const MAGNET_PULL := 14.0
 
 var environment: Environment
 var _sky: Gradient
@@ -39,6 +41,10 @@ var _trauma := 0.0
 var _fov := FOV_SLOW
 var _time := 0.0
 var _speed_lines: CPUParticles3D
+var _arms: Array[Node3D] = []
+## Punch animation per arm (left, right), 1 at the punch and down to 0.
+var _punch_t: Array[float] = [0.0, 0.0]
+var _wall_shake := 0.0
 
 
 func _init() -> void:
@@ -54,6 +60,12 @@ func _init() -> void:
 	_speed_lines = _make_speed_lines()
 	camera.add_child(_speed_lines)
 	camera.add_child(_make_sky())
+	for side in [-1, 1]:
+		var arm := Node3D.new()
+		_part(arm, "arm", Vector3(0, 0, 0.2))
+		_part(arm, "fist", Vector3(0, 0, -0.1))
+		camera.add_child(arm)
+		_arms.append(arm)
 
 
 func _ready() -> void:
@@ -109,6 +121,8 @@ func show_course(course: RunnerCourse, delta: float, running: bool) -> void:
 	# Faster feels wider, with a little extra kick while sprinting.
 	_fov = lerpf(_fov, lerpf(FOV_SLOW, FOV_FAST, sf * sf), 1.0 - exp(-delta * 4.0))
 	camera.fov = _fov
+	_wall_shake = maxf(_wall_shake - delta * 4.0, 0.0)
+	_place_arms(delta, running, sf)
 	_speed_lines.emitting = sf > 0.3
 	_speed_lines.color = Color(1.0, 0.85, 0.3) if course.turbo > 0.0 else Color.WHITE
 	_speed_lines.speed_scale = 0.6 + sf * 1.4
@@ -131,12 +145,34 @@ func on_event(event: String, course: RunnerCourse) -> void:
 			_burst(here + Vector3(0, 0.3, -0.5), Color(0.4, 1.0, 0.7), 20, 4.0, 0.07)
 		"jump":
 			_trauma = maxf(_trauma, 0.1)
+		"punch", "smash":
+			_punch_t[0 if course.last_punch_side < 0 else 1] = 1.0
+		"barrier_hit":
+			_punch_t[0 if course.last_punch_side < 0 else 1] = 1.0
+			_wall_shake = 1.0
+			_trauma = maxf(_trauma, 0.25)
+			_burst(here + Vector3(0, 0.2, -1.0), Color(0.65, 0.3, 0.2), 14, 4.0)
+		"barrier_break":
+			_trauma = 1.0
+			_burst(here + Vector3(0, 0.3, -1.5), Color(0.65, 0.3, 0.2), 60, 9.0, 0.2)
+
+
+## Arms swing with the steps while running; a punch shoots that arm forward.
+func _place_arms(delta: float, running: bool, sf: float) -> void:
+	for i in 2:
+		var side := -1.0 if i == 0 else 1.0
+		_punch_t[i] = maxf(_punch_t[i] - delta * 4.0, 0.0)
+		var swing := sin(_bob + i * PI) * lerpf(0.04, 0.1, sf) if running else 0.0
+		var reach := sin(_punch_t[i] * PI)
+		_arms[i].position = Vector3(side * lerpf(0.38, 0.14, reach), -0.42 + swing + reach * 0.2,
+			-0.55 - reach * 0.45 + swing * 0.5)
+		_arms[i].rotation = Vector3(0.25 - reach * 0.25, -side * 0.15 * (1.0 - reach), 0)
 
 
 func _place_things(course: RunnerCourse) -> void:
 	var seen := {}
 	for thing in course.things:
-		if thing.done and (thing.kind >= RunnerCourse.Kind.COIN or thing.smashed):
+		if thing.done and (RunnerCourse.is_pickup(thing.kind) or thing.smashed):
 			continue
 		var z := course.ahead(thing)
 		if z > TRACK_LENGTH * 0.6:
@@ -148,9 +184,20 @@ func _place_things(course: RunnerCourse) -> void:
 			_things[thing.id] = node
 			add_child(node)
 		node.position = Vector3(thing.lane * LW, 0.0, -z - thing.length * 0.5)
-		if thing.kind >= RunnerCourse.Kind.COIN:
+		if thing.kind == RunnerCourse.Kind.BARRIER:
+			for i in node.get_child_count() - 1:
+				node.get_child(i + 1).visible = i < thing.hits
+			if _wall_shake > 0.0:
+				node.position.x += _rng.randf_range(-1, 1) * _wall_shake * 0.08
+		if RunnerCourse.is_pickup(thing.kind):
 			node.position.y = 2.2 if thing.high else 1.0
 			node.position.y += sin(_time * 3.0 + thing.id) * 0.08
+			# With the magnet, coins ahead fly in towards the player.
+			if course.magnet > 0.0 and thing.kind == RunnerCourse.Kind.COIN and z < MAGNET_PULL and z > 0.0:
+				var pull := smoothstep(0.0, 1.0, 1.0 - z / MAGNET_PULL)
+				node.position.x = lerpf(node.position.x, course.player_x * LW, pull)
+				node.position.y = lerpf(node.position.y, EYE - 0.3, pull)
+				node.position.z = lerpf(node.position.z, -1.0, pull * pull)
 			node.rotation.y = _time * 3.0 + thing.id
 	for id in _things.keys():
 		if not seen.has(id):
@@ -170,11 +217,25 @@ func _make_thing(thing: RunnerCourse.Thing) -> Node3D:
 			_part(root, "bar_post", Vector3(-0.72, 0.85, 0))
 			_part(root, "bar_post", Vector3(0.72, 0.85, 0))
 		RunnerCourse.Kind.WALL:
-			var body := _part(root, "wall", Vector3(0, 1.35, 0))
+			var body := _part(root, "bus", Vector3(0, 1.55, 0))
 			body.scale.z = thing.length
-			var stripe := _part(root, "wall_stripe", Vector3(0, 1.9, 0))
-			stripe.scale.z = thing.length * 1.001
-			_part(root, "wall_front", Vector3(0, 1.35, thing.length * 0.5 + 0.01))
+			var windows := _part(root, "bus_windows", Vector3(0, 2.05, 0))
+			windows.scale.z = thing.length * 1.001
+			var front := thing.length * 0.5 + 0.01
+			_part(root, "bus_front", Vector3(0, 2.0, front))
+			_part(root, "bus_light", Vector3(-0.45, 0.75, front))
+			_part(root, "bus_light", Vector3(0.45, 0.75, front))
+			for z in [front - 1.0, -front + 1.0]:
+				_part(root, "bus_wheel", Vector3(0, 0.42, z)).rotation.z = PI / 2
+		RunnerCourse.Kind.BARRIER:
+			_part(root, "barrier", Vector3(-thing.lane * LW, 1.6, 0))
+			var rng := RandomNumberGenerator.new()
+			rng.seed = thing.id
+			for i in RunnerCourse.BARRIER_HITS - 1:
+				var crack := _part(root, "crack", Vector3(rng.randf_range(-2.8, 2.8), rng.randf_range(0.6, 2.8), 0))
+				crack.rotation.z = rng.randf_range(-1.2, 1.2)
+				crack.scale.y = rng.randf_range(0.6, 1.6)
+				crack.visible = false
 		RunnerCourse.Kind.CRATE:
 			_part(root, "crate", Vector3(0, 0.55, 0))
 		RunnerCourse.Kind.COIN:
@@ -381,9 +442,29 @@ func _build_meshes() -> void:
 	_meshes["hurdle_leg"] = _box(Vector3(0.08, 0.64, 0.08), _mat(Color(0.9, 0.9, 0.9)))
 	_meshes["bar_beam"] = _box(Vector3(1.55, 0.3, 0.3), _striped(Color(0.95, 0.8, 0.1), Color(0.1, 0.1, 0.1)))
 	_meshes["bar_post"] = _box(Vector3(0.12, 1.7, 0.12), _mat(Color(0.3, 0.3, 0.32)))
-	_meshes["wall"] = _box(Vector3(1.45, 2.7, 1.0), _mat(Color(0.2, 0.4, 0.75)))
-	_meshes["wall_stripe"] = _box(Vector3(1.47, 0.5, 1.0), _mat(Color(0.85, 0.9, 1.0), 0.3))
-	_meshes["wall_front"] = _box(Vector3(1.2, 1.0, 0.05), _mat(Color(0.95, 0.85, 0.3), 0.6))
+	# The dodge obstacle is a parked bus: body, window band, wheels, windscreen and lights.
+	_meshes["bus"] = _box(Vector3(1.45, 2.5, 1.0), _mat(Color(0.95, 0.65, 0.1)))
+	_meshes["bus_windows"] = _box(Vector3(1.47, 0.7, 1.0), _mat(Color(0.15, 0.2, 0.3)))
+	_meshes["bus_front"] = _box(Vector3(1.3, 0.9, 0.05), _mat(Color(0.3, 0.45, 0.6), 0.2))
+	_meshes["bus_light"] = _box(Vector3(0.25, 0.15, 0.05), _mat(Color(1, 1, 0.8), 1.2))
+	var wheel := CylinderMesh.new()
+	wheel.top_radius = 0.42
+	wheel.bottom_radius = 0.42
+	wheel.height = 1.5
+	wheel.radial_segments = 12
+	wheel.material = _mat(Color(0.08, 0.08, 0.08))
+	_meshes["bus_wheel"] = wheel
+	_meshes["barrier"] = _box(Vector3(LW * 3.0 + 0.6, 3.2, 0.6), _brick_material())
+	_meshes["crack"] = _box(Vector3(0.08, 1.0, 0.62), _mat(Color(0.05, 0.03, 0.02)))
+	# First-person arms: sleeve and fist.
+	_meshes["arm"] = _box(Vector3(0.13, 0.13, 0.55), _mat(Color(0.2, 0.45, 0.85)))
+	var fist := SphereMesh.new()
+	fist.radius = 0.1
+	fist.height = 0.2
+	fist.radial_segments = 10
+	fist.rings = 5
+	fist.material = _mat(Color(0.95, 0.75, 0.6))
+	_meshes["fist"] = fist
 	_meshes["crate"] = _box(Vector3(1.1, 1.1, 1.0), _crate_material())
 	var coin := CylinderMesh.new()
 	coin.top_radius = 0.28
@@ -443,6 +524,19 @@ static func _striped(a: Color, b: Color) -> StandardMaterial3D:
 	var m := _new_mat()
 	m.albedo_texture = ImageTexture.create_from_image(img)
 	m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+	return m
+
+
+static func _brick_material() -> StandardMaterial3D:
+	var img := Image.create(32, 32, false, Image.FORMAT_RGB8)
+	for x in 32:
+		for y in 32:
+			var row := y / 8
+			var mortar := y % 8 == 0 or (x + (4 if row % 2 == 1 else 0)) % 16 == 0
+			img.set_pixel(x, y, Color(0.8, 0.78, 0.72) if mortar else Color(0.62, 0.25, 0.18) * (0.9 + 0.1 * float((x / 16 + row) % 2)))
+	var m := _new_mat()
+	m.albedo_texture = ImageTexture.create_from_image(img)
+	m.uv1_scale = Vector3(6, 3, 1)
 	return m
 
 

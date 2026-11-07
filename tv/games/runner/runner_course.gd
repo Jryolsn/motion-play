@@ -6,7 +6,8 @@ extends RefCounted
 ## Distances are meters along the track. A thing sits at `at`; `ahead(thing)` is how far in
 ## front of the player it is. Lanes are -1 (left), 0, 1 (right) as seen on the TV.
 
-enum Kind { HURDLE, BAR, WALL, CRATE, COIN, GEM, HEART, MAGNET, STAR }
+## WALL is a parked bus to dodge; BARRIER a brick wall over the whole road that takes many punches.
+enum Kind { HURDLE, BAR, WALL, CRATE, COIN, GEM, HEART, MAGNET, STAR, BARRIER }
 enum State { PLAYING, OVER }
 
 
@@ -24,6 +25,8 @@ class Thing:
 	var done := false
 	## Broken by a punch or knocked over by a hit; no longer shown.
 	var smashed := false
+	## Punches taken (barriers).
+	var hits := 0
 
 
 const LANE_WIDTH := 1.6
@@ -38,28 +41,41 @@ const ACCEL := 5.0
 const DECEL := 3.0
 ## Distance in meters until the course is at its hardest.
 const DIFFICULTY_DISTANCE := 2500.0
-const JUMP_S := 0.8
+const JUMP_S := 0.95
 const JUMP_HEIGHT := 1.3
 ## Feet must be this high to clear a hurdle.
 const CLEAR_HEIGHT := 0.45
 ## A duck lasts at least this long, so a short dip still gets under a bar.
-const DUCK_MIN_S := 0.45
+const DUCK_MIN_S := 0.6
 const LANE_SWITCH_S := 0.22
 const INVULNERABLE_S := 1.6
 const HIT_SLOWDOWN := 0.5
 ## How far ahead a punch reaches a crate, in meters.
-const PUNCH_REACH := 7.0
+const PUNCH_REACH := 9.0
 const MAGNET_S := 10.0
+## Speed share left while running on the grass beside the road.
+const GRASS_SLOWDOWN := 0.55
 ## A star gives turbo: top speed, x3 and smashing through everything.
-const TURBO_S := 5.0
+const TURBO_S := 7.0
 const TURBO_EXTRA_SPEED := 3.0
 const MAGNET_REACH := 8.0
 const HIT_MARGIN := 0.35
+## Obstacles hit this far behind the eye, which gives the body (and the phone's delay) a bit
+## more time to jump, duck or leave the lane.
+const HIT_DELAY := 0.8
 const PICK_MARGIN := 0.9
 const COIN_POINTS := 10
 const GEM_POINTS := 100
 const SMASH_POINTS := 25
 const FIRST_ROW := 35.0
+## A brick wall over the whole road: the player stops in front of it and punches it down.
+const BARRIER_HITS := 8
+const BARRIER_STOP := 3.0
+const FIRST_BARRIER := 220.0
+const BARRIER_EVERY := 380.0
+const BARRIER_POINTS := 150
+## Share of rows with the same obstacle in all three lanes (hurdle, bar or crate).
+const FULL_ROW_SHARE := 0.22
 ## A "milestone" event every this many meters.
 const MILESTONE := 500.0
 
@@ -86,6 +102,10 @@ var ducking := false
 var invulnerable := 0.0
 var magnet := 0.0
 var turbo := 0.0
+## Hand of the last punch: -1 left, 1 right.
+var last_punch_side := 1
+## True while a barrier stops the player.
+var blocked := false
 ## Kind of the obstacle in the last hit, so the HUD can say what would have worked.
 var last_hit_kind := -1
 ## What happened in the last update: "coin", "gem", "heart", "magnet", "smash", "punch",
@@ -97,6 +117,7 @@ var _jump_t := -1.0
 var _duck_left := 0.0
 var _was_ducking := false
 var _next_row_at := FIRST_ROW
+var _next_barrier_at := FIRST_BARRIER
 var _next_id := 0
 var _rng := RandomNumberGenerator.new()
 
@@ -142,6 +163,10 @@ func update(dt: float, controls: RunnerControls, paused := false) -> void:
 	difficulty = clampf(distance / DIFFICULTY_DISTANCE, 0.0, 1.0)
 	_move_player(dt, controls)
 	var target := lerpf(_min_speed(), _max_speed(), clampf(controls.run, 0.0, 1.0))
+	if controls.grass:
+		target *= GRASS_SLOWDOWN
+	if controls.stopped:
+		target = 0.0
 	if turbo > 0.0:
 		target = _max_speed() + TURBO_EXTRA_SPEED
 	speed = move_toward(speed, target, (ACCEL if target > speed else DECEL) * dt)
@@ -151,9 +176,19 @@ func update(dt: float, controls: RunnerControls, paused := false) -> void:
 	if multiplier > was:
 		events.append("faster")
 	if controls.punch:
+		last_punch_side = controls.punch_side
 		_punch()
 	var from := distance
-	distance += speed * dt
+	blocked = false
+	var wall := barrier()
+	if wall != null and turbo <= 0.0:
+		var stop_at := wall.at - BARRIER_STOP
+		if distance + speed * dt >= stop_at:
+			distance = maxf(distance, stop_at)
+			speed = 0.0
+			blocked = true
+	if not blocked:
+		distance += speed * dt
 	_points += speed * dt * multiplier * 0.5
 	_judge(from, distance)
 	if int(distance / MILESTONE) > int(from / MILESTONE):
@@ -198,7 +233,27 @@ func _move_player(dt: float, controls: RunnerControls) -> void:
 	ducking = _jump_t < 0.0 and (controls.duck or _duck_left > 0.0)
 
 
+## The next barrier not yet broken, if it is close.
+func barrier() -> Thing:
+	for thing in things:
+		if thing.kind == Kind.BARRIER and not thing.done and ahead(thing) < SPAWN_AHEAD:
+			return thing
+	return null
+
+
 func _punch() -> void:
+	var wall := barrier()
+	if wall != null and ahead(wall) <= BARRIER_STOP + 1.5:
+		wall.hits += 1
+		if wall.hits >= BARRIER_HITS:
+			wall.done = true
+			wall.smashed = true
+			smashes += 1
+			_points += BARRIER_POINTS * multiplier
+			events.append("barrier_break")
+		else:
+			events.append("barrier_hit")
+		return
 	var best: Thing = null
 	for thing in things:
 		var z := ahead(thing)
@@ -208,10 +263,14 @@ func _punch() -> void:
 	if best == null:
 		events.append("punch")
 		return
-	best.done = true
-	best.smashed = true
-	smashes += 1
-	_points += SMASH_POINTS * multiplier
+	# Mid lane switch a crate row can block both lanes: one punch clears both.
+	for thing in things:
+		if thing.kind == Kind.CRATE and not thing.done and absf(thing.at - best.at) < 0.1 \
+				and (thing.lane == lane() or thing.lane == lane_target):
+			thing.done = true
+			thing.smashed = true
+			smashes += 1
+			_points += SMASH_POINTS * multiplier
 	events.append("smash")
 
 
@@ -220,11 +279,21 @@ func _judge(from: float, to: float) -> void:
 	for thing in things:
 		if thing.done:
 			continue
+		if thing.kind == Kind.BARRIER:
+			if thing.at <= to:
+				thing.done = true
+				thing.smashed = true
+				events.append("barrier_break")
+			continue
 		var margin := HIT_MARGIN if _is_obstacle(thing.kind) else PICK_MARGIN
-		if thing.at - margin > to or thing.at + thing.length + margin < from:
+		var delay := HIT_DELAY if _is_obstacle(thing.kind) else 0.0
+		if thing.at - margin > to - delay or thing.at + thing.length + margin < from - delay:
 			continue
 		if _is_obstacle(thing.kind):
-			if thing.lane == lane() and not _clears(thing):
+			# Once a lane switch is under way the old lane is safe.
+			var off := absf(player_x - thing.lane)
+			var in_lane := off < 0.3 or (thing.lane == lane_target and off < 0.5)
+			if in_lane and not _clears(thing):
 				thing.done = true
 				# Knocked over, so the view never ends up inside it.
 				thing.smashed = true
@@ -289,6 +358,10 @@ func _pick(thing: Thing) -> void:
 			events.append("turbo")
 
 
+static func is_pickup(kind: int) -> bool:
+	return kind >= Kind.COIN and kind <= Kind.STAR
+
+
 static func _is_obstacle(kind: int) -> bool:
 	return kind <= Kind.CRATE
 
@@ -299,6 +372,11 @@ func _spawn_ahead() -> void:
 		# Rows at least ~1 s apart at top speed, so a jump or duck is over before the next one.
 		var gap := maxf(lerpf(26.0, 14.0, d) * _rng.randf_range(0.9, 1.25),
 			lerpf(MAX_SPEED.x, MAX_SPEED.y, d) * 1.0 + 1.0)
+		if _next_row_at >= _next_barrier_at:
+			_add(Kind.BARRIER, 0, _next_row_at, 0.6)
+			_next_barrier_at += BARRIER_EVERY
+			_next_row_at += 18.0
+			continue
 		_spawn_row(_next_row_at, gap, d)
 		_next_row_at += gap
 
@@ -316,10 +394,15 @@ func _spawn_row(at: float, gap: float, d: float) -> void:
 		var tmp: int = lanes[i]
 		lanes[i] = lanes[j]
 		lanes[j] = tmp
+	var full := -1
+	if d > 0.02 and _rng.randf() < FULL_ROW_SHARE:
+		var kinds := [Kind.HURDLE, Kind.CRATE] + ([Kind.BAR] if d > 0.1 else [])
+		full = kinds[_rng.randi_range(0, kinds.size() - 1)]
+		count = 3
 	var blocked: Array = lanes.slice(0, count)
 	var walls := 0
 	for l in blocked:
-		var kind := _pick_obstacle(d)
+		var kind := _pick_obstacle(d) if full < 0 else full
 		# At least one lane in a row is never a wall.
 		if kind == Kind.WALL and walls >= 2:
 			kind = Kind.HURDLE
@@ -350,7 +433,7 @@ func _spawn_row(at: float, gap: float, d: float) -> void:
 				kind = Kind.HEART
 			elif r < 0.13:
 				kind = Kind.MAGNET
-			elif r < 0.155 and d > 0.05:
+			elif r < 0.2 and d > 0.03:
 				kind = Kind.STAR
 		var coin := _add(kind, coin_lane, z, 0.0)
 		coin.high = _hurdle_near(coin_lane, z)

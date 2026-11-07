@@ -35,9 +35,20 @@ func update(course: RunnerCourse, dt: float) -> RunnerControls:
 				best = l
 	else:
 		best = _coin_lane(course, horizon, here)
+	# Don't wander into the next lane while passing a row (a smashed crate only clears one lane).
+	for thing in course.things:
+		var z := course.ahead(thing)
+		if thing.kind == RunnerCourse.Kind.CRATE and thing.lane == here and thing.smashed \
+				and z > -thing.length - RunnerCourse.HIT_DELAY - 0.6 and z < 3.0:
+			best = here
 	controls.lane = best
 
 	controls.duck = false
+	var wall := course.barrier()
+	if wall != null and course.ahead(wall) < RunnerCourse.BARRIER_STOP + 1.0 and _punch_cool <= 0.0:
+		controls.punch = true
+		controls.punch_side = -controls.punch_side
+		_punch_cool = 0.25
 	for l in [course.lane(), best]:
 		var near := _first_obstacle(course, l, horizon)
 		if near == null:
@@ -62,7 +73,7 @@ func _first_obstacle(course: RunnerCourse, lane_index: int, horizon: float) -> R
 		if thing.done or thing.lane != lane_index or thing.kind > RunnerCourse.Kind.CRATE:
 			continue
 		var z := course.ahead(thing)
-		if z + thing.length < -0.5 or z > horizon:
+		if z + thing.length < -RunnerCourse.HIT_DELAY - 0.6 or z > horizon:
 			continue
 		if best == null or z < course.ahead(best):
 			best = thing

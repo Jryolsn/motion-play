@@ -31,7 +31,7 @@ class PlacementCheckTest {
 
     @Test fun tooClose() = assertEquals(Framing.MOVE_BACK, PlacementCheck.framing(standing(scale = 2f)))
 
-    @Test fun tooFar() = assertEquals(Framing.MOVE_CLOSER, PlacementCheck.framing(standing(scale = 0.5f)))
+    @Test fun tooFar() = assertEquals(Framing.MOVE_CLOSER, PlacementCheck.framing(standing(scale = 0.3f)))
 
     @Test fun offCenter() {
         assertEquals(Framing.STEP_LEFT, PlacementCheck.framing(standing(dx = -0.4f)))

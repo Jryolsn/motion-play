@@ -1,11 +1,39 @@
 # Status
 
-Last updated: 2026-11-03
+Last updated: 2026-11-07
 
 ## Current state
 
 - Phone app: tracks the pose and sends packets at 30 Hz over UDP (`docs/pose-protocol.md`). Finds the TV from its broadcast beacon, remembers its IP, and can connect manually by IP.
 - TV app: receives live poses on port 5005 and broadcasts a discovery beacon on port 5006. Falls back to the recorded pose (`tv/recordings/sample.mpose`) when no live data has arrived for 2 s. Starts in the first-person runner "Spring!" (`tv/games/runner/`); left/right on the remote switches to the avatar games. Mirrors the avatar by default. Moves the avatar sideways, up (jump) and forward/back with the player, each axis switchable in `BodyMotionSettings`.
+
+## Tuning session 2026-11-07 (paused, not committed until the owner says so)
+
+Playtesting "Spring!" on the living-room TV with the fast dev loop (AGENT.md, "Fast test loop"): a dev APK is installed on the TV and each tweak is sent as a small dev pack over adb, without CI releases. The dev loop changes (`dev_pack.gd` autoload, `tools/dev.sh`, `tools/dev_build.sh`) and the tweaks are not committed yet; they get pushed for a CI build once the game feels right.
+
+Dev builds include PR #41 (lighter runner for the TV GPU, not merged yet), merged locally into the branch.
+
+Phone: the Mac can build the phone app locally (`./gradlew assembleDebug` in a clean copy under `phone/build/dev-src`), so phone tweaks skip CI too.
+
+Tweaks so far:
+1. Players can stand further away: "Kom lite närmare" only below 25 % of the frame height (was 40 %), TV `FramingGuide` and phone `PlacementCheck` (phone part not built yet).
+2. Every punch pops up big on the TV ("PANG!", "KRASCH!" when a crate breaks).
+3. Start screen says how to run (on the spot with high knees) and that you step sideways and stay to change lane.
+4. Lanes come from where the hips are in the camera frame (`RunnerGestures.LANE_ZONE` 0.22, `GRASS_ZONE` 0.6 of the half width): middle, sides, and grass at the edges, which slows to 55 % (`RunnerCourse.GRASS_SLOWDOWN`). The stick figure is drawn as the phone sees you, over the zones.
+6. Stopping: after 1.5 s without steps (jumps and ducks count as moving) the course slows to a stop (`RunnerControls.stopped`, `RunnerGestures.COAST_S`).
+7. Speed comes from how high the legs swing, not the cadence (`SWING_JOG` 0.15, `SWING_SPRINT` 1.0 torso lengths). Recorded on the TV: calm and fast running both ~2.7 steps/s, swing ~0.33 vs ~1.0 (the player kicks the heels back rather than lifting the knees). Replayed: calm gives run ~0.2, fast ~1.0.
+8. Speed: 65 % leg swing, 35 % cadence (1.5-4 steps/s), `SWING_SHARE`.
+9. No jumps from running bounce: while running a jump needs 0.18 m (`JUMP_ON_RUNNING`; running bounced up to 0.13 m in the recording).
+10. First-person arms that swing with the steps; the punching arm (left/right from the body) shoots forward.
+11. 22 % of rows have the same hurdle, crate or bar in all three lanes; one punch clears crates in both lanes while switching.
+12. The blue dodge obstacle is now a parked bus.
+13. Brick wall over the whole road every ~380 m (first at 220 m): the player stops 3 m in front of it and needs 8 punches; cracks appear per punch, the wall shakes, "SLÅ SÖNDER MUREN! n/8", +150 when it breaks. Turbo smashes through.
+14. Punch side un-mirrored (tested). More time to react: obstacles hit 0.8 m behind the eye (`HIT_DELAY`), the old lane is safe once a switch is under way, jump 0.95 s, duck at least 0.6 s, punch reach 9 m.
+15. Magnet: coins within 14 m fly in towards the player. Stars about twice as often, turbo 7 s.
+16. Punches from a punch recording: the lite model's wrist speed often stays under 2 m/s, so a punch is the arm straightening by 0.1 from the recent guard to over 0.82 of its length, with the wrist in front of the shoulder (z +0.25) and near it in the image (< 0.5 torso); running arm swings fail that. Punch take: 15 found; running takes: 0-3 false.
+17. Jumps: all 4 real jumps in a jump recording found (0.3-0.56 m); running threshold now 0.15 m.
+18. Power-ups glow on the screen edges (gold turbo, purple magnet) with a countdown; the stick figure sits bottom center between the arms.
+5. Steps are counted from the image: a knee raised above the other by 16 % of the torso (`STEP_IMAGE_THRESHOLD`), so kicking the legs sideways no longer counts better than high knees. The 3D paths stay as fallback when a packet has no image landmarks.
 
 ## Untested on devices
 
@@ -93,6 +121,7 @@ Built without any device testing; everything below has only passed CI. All merge
 
 ## Next
 
+0. Resume tuning "Spring!" on the TV with the dev loop (AGENT.md). Then commit and push the session's changes (branch `claude/project-thread-oo7evn`, includes PR #41) for a CI build. The phone's `PlacementCheck` change (stand further away) is not on the phone yet.
 1. Play "Spring!" on the devices and tune the gestures from the debug line (see the runner section). If steps aren't picked up, lower `RunnerGestures.STEP_THRESHOLD`; if lanes switch by themselves, raise `LANE_STEP`; if punches misfire, raise `PUNCH_SPEED`.
 2. Device test of finger tracking and the overnight PRs (see above).
 3. Tune room movement per game (`camera_fov`, gains, smoothing) as games need it.

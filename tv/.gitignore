@@ -2,3 +2,4 @@
 build/
 # Downloaded by tools/fetch_assets.sh
 avatars/
+dev_build.txt

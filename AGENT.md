@@ -1,6 +1,6 @@
 # AGENT.md
 
-Context for AI coding tools. Read `docs/STATUS.md` first to see where work stands, and update it when you finish a step.
+Context for AI coding tools. Read `docs/STATUS.md` first to see where work stands, and update it when you finish a step. `docs/architecture.md` explains how the apps are built.
 
 ## Project
 
@@ -39,6 +39,20 @@ At 2-3 m a hand is only ~60-70 px tall even in a 1280x960 frame, so the phone do
 - Both apps release from one repo, so Obtainium uses title filters `^Phone app` and `^TV app`. Keep release titles starting with those prefixes.
 - In a cloud sandbox, the Godot 4.7.2 Linux editor can be downloaded from github.com/godotengine/godot-builds and runs the headless tests (only the avatar test fails there, since the avatar download is blocked). With `xvfb-run` and `--rendering-driver opengl3` it can also render screenshots (`tv/tools/capture_runner.gd`).
 - Local Android/Godot builds may not work in cloud sandboxes. For a quick GDScript syntax check: `pip install gdtoolkit` then `gdparse <file>`.
+
+## Fast test loop on the TV (no release per tweak)
+
+For tuning sessions, skip CI: a dev APK loads `user://dev.pck` over its own files at startup (`tv/scripts/dev_pack.gd`, only in APKs with the `dev` feature, so CI builds ignore it). A pack is the whole project, ~2 MB, built in seconds; the TV shows "DEV <time> <note>" top left when one is loaded.
+
+1. Once: `tv/tools/dev_build.sh --apk` builds `tv/build/dev-base.apk`; `TV=<tv-ip> tv/tools/dev.sh install` installs it (keeps app data, same debug key as CI).
+2. Per tweak: `tv/tools/dev_build.sh "note"` builds `tv/build/dev.pck`; `tv/tools/dev.sh push` sends it and restarts the app. `tv/tools/dev.sh watch` on the computer next to the TV does push/install by itself whenever those files change.
+3. `dev.sh log` shows the TV's Godot log (also saved to `tv/build/tv.log` after each push), `dev.sh reset` removes the pack.
+
+Phone side: `phone/tools/dev.sh watch` (wireless adb, address in `phone/build/phone_ip`, found again over mDNS if the port changes) starts the app, saves its log and a screenshot to `phone/build/phone.log` / `phone.png` every 10 s, and installs `phone/build/dev.apk` when it changes. Phone APKs can be built on the computer with `./gradlew assembleDebug`.
+
+New `class_name` scripts need a new dev APK (the class list is read at startup). When the tweaks are done, commit and push for a proper CI build.
+
+In a cloud sandbox: the avatar download is blocked, but `avatars/avatar.glb` can be rebuilt from a CI APK's imported scene with `GLTFDocument` (glTF export turns `.` in bone names into `_`, so rename them back). Export needs an Android SDK path with `platform-tools/adb` and `build-tools/<v>/apksigner`; a stand-in `apksigner` that calls uber-apk-signer works.
 
 ## Conventions
 

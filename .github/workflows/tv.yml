@@ -3,46 +3,62 @@ name: TV app
 # One build per push on any branch, like the phone app.
 on:
   push:
-    paths: ["tv/**", ".github/workflows/tv.yml"]
+    paths: ["tv/**", ".github/workflows/tv.yml", ".github/scripts/**"]
   workflow_dispatch:
 
 concurrency:
   group: tv-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
 env:
   GODOT_VERSION: 4.7.2
+  # From SHA512-SUMS.txt in the godot-builds release. Checked before anything is cached.
+  GODOT_EDITOR_SHA512: 9aa00f7a605200940bce3027a567b782f49bd8e940dd06ae9e987bd65aee1b1467edd56ed84fcdcbdd44354bf613bdbb4e5d2913e925850368e150c59ed54c65
+  GODOT_TEMPLATES_SHA512: ca4d71c4d7b81dfc15d1a98baa07534aa95b03fdda78a0075b06672e1648d2e5f40980c9adc28d23e1b92e732ee7bf3461997aa804af74ec2fcd7a93ccb84079
 
 jobs:
+  # Runs Godot and downloaded files, so it gets a read-only token.
   build:
     runs-on: ubuntu-latest
     permissions:
-      contents: write
+      contents: read
     defaults:
       run:
         working-directory: tv
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-java@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: 17
 
       # The full template archive is >1 GB, so only the Android templates are kept.
-      - uses: actions/cache@v4
+      # "checked" in the key: older caches were filled without a checksum.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         id: godot-cache
         with:
           path: ~/godot
-          key: godot-${{ env.GODOT_VERSION }}-android
+          key: godot-${{ env.GODOT_VERSION }}-android-checked
       - name: Download Godot
         if: steps.godot-cache.outputs.cache-hit != 'true'
         run: |
           base=https://github.com/godotengine/godot-builds/releases/download/$GODOT_VERSION-stable
           mkdir -p ~/godot/templates "$RUNNER_TEMP/godot"
-          curl -fsSL -o "$RUNNER_TEMP/editor.zip" "$base/Godot_v$GODOT_VERSION-stable_linux.x86_64.zip"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/editor.zip" "$base/Godot_v$GODOT_VERSION-stable_linux.x86_64.zip"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/templates.tpz" "$base/Godot_v$GODOT_VERSION-stable_export_templates.tpz"
+          echo "$GODOT_EDITOR_SHA512  $RUNNER_TEMP/editor.zip" | sha512sum -c -
+          echo "$GODOT_TEMPLATES_SHA512  $RUNNER_TEMP/templates.tpz" | sha512sum -c -
           unzip -q "$RUNNER_TEMP/editor.zip" -d "$RUNNER_TEMP/godot"
           mv "$RUNNER_TEMP"/godot/Godot_v*_linux.x86_64 ~/godot/godot
-          curl -fsSL -o "$RUNNER_TEMP/templates.tpz" "$base/Godot_v$GODOT_VERSION-stable_export_templates.tpz"
           unzip -q -j "$RUNNER_TEMP/templates.tpz" 'templates/android_*' 'templates/version.txt' -d ~/godot/templates
       - name: Configure Godot
         run: |
@@ -57,6 +73,12 @@ jobs:
           echo "$settings" > ~/.config/godot/editor_settings-${GODOT_VERSION%%.*}.tres
           echo ~/godot >> "$GITHUB_PATH"
 
+      # Keyed on the script, which holds the avatar's URL and checksum, so builds don't need
+      # the site to be up.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: tv/avatars
+          key: avatar-${{ hashFiles('tv/tools/fetch_assets.sh') }}
       - run: tools/fetch_assets.sh
       - name: Import assets
         run: godot --headless --path . --import
@@ -67,30 +89,65 @@ jobs:
           grep -q "Tests done, 0 failure" "$RUNNER_TEMP/tests.log"
           if grep -E "SCRIPT ERROR|Parse Error" "$RUNNER_TEMP/tests.log"; then exit 1; fi
 
+      # Release export (faster template, not debuggable). Release key from repository secrets;
+      # without them it falls back to the shared debug key (see README, "Release signing").
       - name: Export APK
         env:
           RUN: ${{ github.run_number }}
-          GODOT_ANDROID_KEYSTORE_DEBUG_PATH: ${{ github.workspace }}/phone/app/debug.keystore
-          GODOT_ANDROID_KEYSTORE_DEBUG_USER: androiddebugkey
-          GODOT_ANDROID_KEYSTORE_DEBUG_PASSWORD: android
+          KEYSTORE_B64: ${{ secrets.RELEASE_KEYSTORE_B64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
         run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            base64 -d <<< "$KEYSTORE_B64" > "$RUNNER_TEMP/release.keystore"
+            export GODOT_ANDROID_KEYSTORE_RELEASE_PATH=$RUNNER_TEMP/release.keystore \
+              GODOT_ANDROID_KEYSTORE_RELEASE_USER=$KEY_ALIAS \
+              GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD=$KEYSTORE_PASSWORD
+          else
+            echo "::warning::RELEASE_KEYSTORE_B64 is not set, signing with the debug key"
+            export GODOT_ANDROID_KEYSTORE_RELEASE_PATH=$GITHUB_WORKSPACE/phone/app/debug.keystore \
+              GODOT_ANDROID_KEYSTORE_RELEASE_USER=androiddebugkey \
+              GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD=android
+          fi
           sed -i -e "s/^version\/code=.*/version\/code=$RUN/" \
             -e "s/^version\/name=.*/version\/name=\"0.1.$RUN\"/" export_presets.cfg
           mkdir -p build
-          godot --headless --path . --export-debug "Android TV" build/motion-play-tv.apk
+          rm -f build/motion-play-tv.apk
+          godot --headless --path . --export-release "Android TV" build/motion-play-tv.apk
           test -f build/motion-play-tv.apk
+      # Handed to the publish job through the cache: the account's artifact storage quota
+      # is full, and the cache has its own per-repo limit.
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: tv/build/motion-play-tv.apk
+          key: tv-apk-${{ github.run_id }}-${{ github.run_attempt }}
 
+  # Only publishes the artifact; runs no build tools or downloaded code.
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: tv/build/motion-play-tv.apk
+          key: tv-apk-${{ github.run_id }}-${{ github.run_attempt }}
+          fail-on-cache-miss: true
       # Same scheme as the phone app. --latest=false keeps the "latest" link on the phone app.
       - name: Publish build
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
           TAG: tv-v0.1.${{ github.run_number }}
         run: |
           flags=(--latest=false)
           [ "$GITHUB_REF_NAME" = main ] || flags+=(--prerelease)
-          gh release create "$TAG" build/motion-play-tv.apk "${flags[@]}" \
+          gh release create "$TAG" tv/build/motion-play-tv.apk "${flags[@]}" \
             --target "$GITHUB_SHA" --title "TV app $TAG" \
             --notes "Built from \`${GITHUB_REF_NAME}\` at ${GITHUB_SHA::7}."
-          gh release list --limit 100 --json tagName,createdAt \
-            --jq '[.[] | select(.tagName | startswith("tv-v"))] | sort_by(.createdAt) | reverse | .[10:] | .[].tagName' \
-            | xargs -r -n1 gh release delete --cleanup-tag --yes
+          "$GITHUB_WORKSPACE/.github/scripts/prune_releases.sh" tv-v0.1.

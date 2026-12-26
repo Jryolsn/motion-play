@@ -89,6 +89,12 @@ androidComponents {
     }
 }
 
+// Golden packets shared with the TV tests.
+tasks.withType<Test>().configureEach {
+    systemProperty("fixtures.dir", rootProject.file("../docs/fixtures").absolutePath)
+    inputs.dir(rootProject.file("../docs/fixtures"))
+}
+
 dependencies {
     implementation(libs.mediapipe.tasks.vision)
     implementation(libs.camera.core)

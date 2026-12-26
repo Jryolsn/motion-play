@@ -33,6 +33,10 @@ At 2-3 m a hand is only ~60-70 px tall even in a 1280x960 frame, so the phone do
 
 - Builds run in GitHub Actions on every push: `.github/workflows/phone.yml` and `.github/workflows/tv.yml`.
 - The TV workflow runs headless tests (`tv/tests/run_tests.gd`) before exporting the APK. Keep CI green.
+- TV tests run after the first frame, inside the scene tree, so nodes get `_ready()` as in the app. The test step also fails on engine `ERROR:` lines (except the avatar import) and after 300 s. `run_tests.gd` saves and restores `user://prefs.cfg` and `user://live.mpose`, so tests never touch a computer's records.
+- `tv/tests/stage_tests.gd` runs the real `main.tscn` with a small built-in avatar (`tests/test_avatar.gd`), a fixed clock (`main.now_ms`) and its own UDP port. `fake_stage.gd` must only offer what `main.gd` has; a test checks that.
+- A check that fails until a ticket is fixed goes through `known_bug(ok, "T-xxx", message)`: it prints `KNOWN` and is not counted. When the fix lands it prints `FIXED?`; turn it into a plain check in the same change.
+- The packet format has golden files in `docs/fixtures/` (see `docs/pose-protocol.md`), tested by both apps. Encoding lives in `PosePacket.kt` without Android types.
 - The TV test step fails on any "SCRIPT ERROR"/"Parse Error" in the log, since Godot otherwise skips tests whose scripts fail to compile. Give `:=` variables an explicit type when the value comes from an untyped Array or Dictionary.
 - The phone workflow runs JUnit tests (`phone/app/src/test/`) with `testDebugUnitTest`; keep pure logic (like `PlacementCheck`) out of Android classes so it can be tested there.
 - Each build is published as a GitHub release: `phone-v0.1.<run>` and `tv-v0.1.<run>`. Versions must be unique so Obtainium detects updates.

@@ -4,11 +4,25 @@ extends SceneTree
 const Main := preload("res://scripts/main.gd")
 const GameTests := preload("res://tests/game_tests.gd")
 const RunnerTests := preload("res://tests/runner_tests.gd")
+const StageTests := preload("res://tests/stage_tests.gd")
+const ProtocolTests := preload("res://tests/protocol_tests.gd")
+## Files the app writes on a computer. Saved before the tests and put back afterwards, so a
+## test run neither changes the owner's records nor depends on earlier runs.
+const PROTECTED_FILES := ["user://prefs.cfg", "user://live.mpose"]
 
 var _failures := 0
+var _pending := 0
 
 
 func _initialize() -> void:
+	_run.call_deferred()
+
+
+# Runs after the first frame, so nodes get _ready, _exit_tree and a viewport as in the app.
+func _run() -> void:
+	await process_frame
+	var saved := _save_user_files()
+	_check(root.is_inside_tree(), "tests run inside the tree")
 	_test_recording()
 	_test_filter_holds_still_input()
 	_test_retargeting()
@@ -20,9 +34,14 @@ func _initialize() -> void:
 	_test_fingers_reach_landmarks()
 	_test_framing()
 	GameTests.run(_check)
-	RunnerTests.run(_check)
-	GameTests.smoke(_check, root)
-	RunnerTests.smoke(_check, root)
+	RunnerTests.run(_check, _known_bug)
+	GameTests.smoke(_check, _known_bug, root)
+	RunnerTests.smoke(_check, _known_bug, root)
+	ProtocolTests.run(_check)
+	await StageTests.run(_check, _known_bug, self)
+	_restore_user_files(saved)
+	if _pending > 0:
+		print("%d known bug(s) still open, see KNOWN lines" % _pending)
 	print("Tests done, %d failure(s)" % _failures)
 	quit(1 if _failures > 0 else 0)
 
@@ -31,6 +50,35 @@ func _check(ok: bool, message: String) -> void:
 	if not ok:
 		_failures += 1
 		printerr("FAIL: " + message)
+
+
+## For a check that fails until the named ticket is fixed. Not counted as a failure; once it
+## passes, the ticket's fix should turn it into a plain check.
+func _known_bug(ok: bool, ticket: String, message: String) -> void:
+	if ok:
+		print("FIXED? %s now passes: %s (make it a plain check)" % [ticket, message])
+	else:
+		_pending += 1
+		print("KNOWN %s: %s" % [ticket, message])
+
+
+func _save_user_files() -> Dictionary:
+	var saved := {}
+	for path in PROTECTED_FILES:
+		if FileAccess.file_exists(path):
+			saved[path] = FileAccess.get_file_as_bytes(path)
+			DirAccess.remove_absolute(path)
+	return saved
+
+
+func _restore_user_files(saved: Dictionary) -> void:
+	for path in PROTECTED_FILES:
+		if FileAccess.file_exists(path):
+			DirAccess.remove_absolute(path)
+		if saved.has(path):
+			var file := FileAccess.open(path, FileAccess.WRITE)
+			file.store_buffer(saved[path])
+			file.close()
 
 
 func _test_recording() -> void:

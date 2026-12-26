@@ -31,6 +31,12 @@ const HAND_HOLD_MS := 400
 ## Seconds for the fingers to ease to and from the rest pose.
 const HAND_FADE_S := 0.25
 
+## Test hooks, set before add_child(): an avatar to use instead of AVATAR_PATH, the UDP port,
+## and a fixed clock in ms (-1 uses the real one).
+var avatar_scene: PackedScene
+var udp_port := UdpPoseReceiver.DEFAULT_PORT
+var now_ms := -1
+
 ## Which movements this game uses. Swap in a saved .tres to change them per game.
 @export var settings: BodyMotionSettings = BodyMotionSettings.new()
 
@@ -110,13 +116,14 @@ func _ready() -> void:
 
 	_receiver = UdpPoseReceiver.new()
 	_receiver.packet_received.connect(_on_packet_received)
-	var err := _receiver.start()
+	var err := _receiver.start(udp_port)
 	if err != OK:
 		_status = "UDP-lyssnare misslyckades: %s" % err
 	else:
 		_status = "Väntar på telefon (port %d)..." % _receiver.port
 
-	var avatar_scene := load(AVATAR_PATH) as PackedScene
+	if avatar_scene == null:
+		avatar_scene = load(AVATAR_PATH) as PackedScene
 	if avatar_scene == null:
 		_status = "Avatar saknas: %s" % AVATAR_PATH
 		return
@@ -145,9 +152,9 @@ func _process(delta: float) -> void:
 	if _receiver != null:
 		_receiver.poll()
 
-	var live := Time.get_ticks_msec() - _last_live_time < LIVE_TIMEOUT_MS
-	if live and Time.get_ticks_msec() >= _next_capture_ms:
-		_next_capture_ms = Time.get_ticks_msec() + CAPTURE_INTERVAL_MS
+	var live := _now() - _last_live_time < LIVE_TIMEOUT_MS
+	if live and _now() >= _next_capture_ms:
+		_next_capture_ms = _now() + CAPTURE_INTERVAL_MS
 		_receiver.save_recent(CAPTURE_PATH)
 	if live != _using_live:
 		_using_live = live
@@ -183,6 +190,10 @@ func _process(delta: float) -> void:
 		source, Engine.get_frames_per_second(), _packet_stats(), _placement_stats(),
 		"\n" + _status if _status else "", _game.title if _game != null else "Fri lek"
 	]
+
+
+func _now() -> int:
+	return Time.get_ticks_msec() if now_ms < 0 else now_ms
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -277,7 +288,7 @@ func _placement_stats() -> String:
 
 ## Packets per second and the longest gap between packets during the last second.
 func _packet_stats() -> String:
-	var now := Time.get_ticks_msec()
+	var now := _now()
 	while not _packet_times.is_empty() and now - _packet_times[0] > 1000:
 		_packet_times.pop_front()
 	if _packet_times.size() < 2:
@@ -293,7 +304,7 @@ func _on_packet_received(packet: PosePacket) -> void:
 	if _live_packet != null and packet.sequence <= _live_packet.sequence \
 			and _live_packet.sequence - packet.sequence < 30:
 		return
-	_last_live_time = Time.get_ticks_msec()
+	_last_live_time = _now()
 	_packet_times.append(_last_live_time)
 	_live_packet = packet
 
@@ -317,7 +328,7 @@ func _take(packet: PosePacket) -> void:
 	pose_updated.emit(points, _visibility)
 	_from_points = _blended_points() if _to_points.size() == points.size() else points
 	_to_points = points
-	_blend_start_ms = Time.get_ticks_msec()
+	_blend_start_ms = _now()
 	_blend_ms = clampf(dt * 1000.0, 15.0, 100.0) if dt > 0.0 else 33.0
 	_take_placement(packet, dt)
 	_take_hands(packet, dt)
@@ -333,7 +344,7 @@ func _take_hands(packet: PosePacket, dt: float) -> void:
 		if target.is_empty():
 			_finger_filters[side].reset()
 			continue
-		_hand_seen_ms[side] = Time.get_ticks_msec()
+		_hand_seen_ms[side] = _now()
 		var grip := HandPose.grip(target)
 		if side == 0:
 			left_grip = grip
@@ -351,7 +362,7 @@ func _take_hands(packet: PosePacket, dt: float) -> void:
 
 func _show_fingers(delta: float) -> void:
 	for side in 2:
-		var seen: bool = Time.get_ticks_msec() - _hand_seen_ms[side] < HAND_HOLD_MS
+		var seen: bool = _now() - _hand_seen_ms[side] < HAND_HOLD_MS
 		var target := 1.0 if seen and settings.track_fingers else 0.0
 		_hand_weight[side] = move_toward(_hand_weight[side], target, delta / HAND_FADE_S)
 		# Mirrored, the player's left hand drives the avatar's right.
@@ -360,7 +371,7 @@ func _show_fingers(delta: float) -> void:
 
 
 func _blended_fingers(side: int) -> PackedVector3Array:
-	var t := clampf((Time.get_ticks_msec() - _blend_start_ms) / _blend_ms, 0.0, 1.0)
+	var t := clampf((_now() - _blend_start_ms) / _blend_ms, 0.0, 1.0)
 	var from: PackedVector3Array = _from_fingers[side]
 	var to: PackedVector3Array = _to_fingers[side]
 	if t >= 1.0 or from.size() != to.size():
@@ -397,12 +408,12 @@ func _show_blended() -> void:
 
 
 func _blended_offset() -> Vector3:
-	var t := clampf((Time.get_ticks_msec() - _blend_start_ms) / _blend_ms, 0.0, 1.0)
+	var t := clampf((_now() - _blend_start_ms) / _blend_ms, 0.0, 1.0)
 	return _from_offset.lerp(_to_offset, t)
 
 
 func _blended_points() -> PackedVector3Array:
-	var t := clampf((Time.get_ticks_msec() - _blend_start_ms) / _blend_ms, 0.0, 1.0)
+	var t := clampf((_now() - _blend_start_ms) / _blend_ms, 0.0, 1.0)
 	if t >= 1.0:
 		return _to_points
 	var out := PackedVector3Array()

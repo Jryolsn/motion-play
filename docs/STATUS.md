@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-11-07
+Last updated: 2026-12-26
 
 ## Current state
 
@@ -34,6 +34,15 @@ Tweaks so far:
 17. Jumps: all 4 real jumps in a jump recording found (0.3-0.56 m); running threshold now 0.15 m.
 18. Power-ups glow on the screen edges (gold turbo, purple magnet) with a countdown; the stick figure sits bottom center between the arms.
 5. Steps are counted from the image: a knee raised above the other by 16 % of the torso (`STEP_IMAGE_THRESHOLD`), so kicking the legs sideways no longer counts better than high knees. The 3D paths stay as fallback when a packet has no image landmarks.
+
+## Test foundation (code review session B, 2026-12-26)
+
+T-054, T-013 and T-083 from the code review (tickets in the project files, `tickets/INDEX.md`).
+
+- TV tests run inside the scene tree (no more `_ready()` by hand, no `is_inside_tree` errors) and leave `user://prefs.cfg` alone. CI fails on engine `ERROR:` lines and after 300 s.
+- New `stage_tests.gd`: the real `main.tscn` with a test avatar. Covers live/recording switching, the sequence check, blending of points and fingers, `start_game()` through all games and back, `jumped` and `grip_changed` on the sample, damaged packets, and real datagrams over loopback. `fake_stage.gd` now has `grip_changed`, grips, `hand_closed`, `framing_hint`, `camera` and `recenter()`.
+- Packet golden files in `docs/fixtures/`: the phone encoder (`PosePacket.kt`, out of `UdpSender`) and `TvBeacon.parse` have JUnit tests against them, the TV decodes them in `protocol_tests.gd`. Both workflows run when the fixtures or `docs/pose-protocol.md` change. Packets on the wire are unchanged.
+- Known bugs show as `KNOWN` lines in the test log, not as failures: T-001 (fingers blend from the wrong pose), T-041 (silent phone mid-round, demo to live), T-042 (city gone in the second round), and a new one: the autopilot hits a crate when run at 60 fps (seeds 1 and 2, around 105 and 141 s). The fixes for those tickets should turn their lines into plain checks.
 
 ## Untested on devices
 

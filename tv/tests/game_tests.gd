@@ -82,7 +82,7 @@ static func run(check: Callable) -> void:
 
 ## Runs each game for a few simulated seconds on a fake stage, through a restart, to catch
 ## runtime errors in the UI code.
-static func smoke(check: Callable, root: Node) -> void:
+static func smoke(check: Callable, known_bug: Callable, root: Node) -> void:
 	var stage := FakeStage.new()
 	root.add_child(stage)
 	var points := PoseMatcher.points_for([90, 90, 90, 90])
@@ -95,9 +95,6 @@ static func smoke(check: Callable, root: Node) -> void:
 		var game := (load(path) as GDScript).new() as MotionGame
 		game.stage = stage
 		stage.add_child(game)
-		# Nodes added during SceneTree._initialize don't get _ready yet.
-		if game.ui == null:
-			game._ready()
 		check.call(game.ui != null and game.ui.get_child_count() > 0, "%s builds its UI" % path)
 		for i in 200:
 			stage.pose_updated.emit(points, visibility)
@@ -109,4 +106,41 @@ static func smoke(check: Callable, root: Node) -> void:
 		game._process(0.1)
 		check.call(game.ui.get_child_count() > 0, "%s rebuilds its UI after a restart" % path)
 		game.free()
+	stage.in_view = true
+	_smoke_catch_stars(check, known_bug, stage)
 	stage.free()
+
+
+## The real catch_stars game: a hand on a star catches it, and a silent phone mid-round
+## freezes the timer.
+static func _smoke_catch_stars(check: Callable, known_bug: Callable, stage: FakeStage) -> void:
+	var game := (load("res://games/catch_stars/catch_stars.gd") as GDScript).new() as MotionGame
+	game.stage = stage
+	stage.live = true
+	stage.hands = PackedVector2Array([Vector2(-1, -1), Vector2(-1, -1)])
+	stage.add_child(game)
+	var round: StarRound = game._round
+	check.call(is_finite(round.aspect) and round.aspect > 1.0, "catch_stars reads the screen aspect")
+	for i in 30:
+		game._process(0.1)
+		if not round.stars.is_empty():
+			break
+	check.call(not round.stars.is_empty(), "catch_stars drops a star")
+	if not round.stars.is_empty():
+		stage.hands = PackedVector2Array([round.stars[0], Vector2(-1, -1)])
+		game._process(1.0 / 60.0)
+	check.call(round.score == 1, "a hand on a star catches it (score %d)" % round.score)
+	stage.hands = PackedVector2Array([Vector2(-1, -1), Vector2(-1, -1)])
+
+	var left := round.time_left
+	stage.live = false
+	for i in 10:
+		game._process(0.1)
+	known_bug.call(is_equal_approx(round.time_left, left), "T-041",
+		"catch_stars timer stands still while the phone is silent (%.1f -> %.1f s)" % [left, round.time_left])
+	stage.live = true
+	game._process(0.1)
+	known_bug.call(game._round != round, "T-041",
+		"catch_stars restarts the round when the phone comes back")
+	game.free()
+	stage.live = false

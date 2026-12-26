@@ -1,11 +1,20 @@
 # Status
 
-Last updated: 2026-11-07
+Last updated: 2026-12-26
 
 ## Current state
 
 - Phone app: tracks the pose and sends packets at 30 Hz over UDP (`docs/pose-protocol.md`). Finds the TV from its broadcast beacon, remembers its IP, and can connect manually by IP.
 - TV app: receives live poses on port 5005 and broadcasts a discovery beacon on port 5006. Falls back to the recorded pose (`tv/recordings/sample.mpose`) when no live data has arrived for 2 s. Starts in the first-person runner "Spring!" (`tv/games/runner/`); left/right on the remote switches to the avatar games. Mirrors the avatar by default. Moves the avatar sideways, up (jump) and forward/back with the player, each axis switchable in `BodyMotionSettings`.
+
+## CI, releases and dev scripts (2026-12-26, review tickets T-085 to T-089, T-012)
+
+- Both workflows are split into a read-only `build` job and a `publish` job that only runs `gh release`. Actions are pinned to commit SHAs (Dependabot updates them), Godot downloads and the avatar zip are checked against fixed checksums, the Gradle wrapper has `distributionSha256Sum`, and a `Shell scripts` workflow runs shellcheck.
+- Pose models use versioned URLs (`float16/1`) with SHA-256 checks; a cut-off download fails the build. The full pose model is pinned to version 1, which differs from the old `latest`.
+- Old releases are pruned by `.github/scripts/prune_releases.sh`: 5 `main` releases and 10 prereleases per app, by run number. Phone `main` builds are always marked latest.
+- Published apps are release builds. Signing uses the release key from repository secrets once they are set (README, "Release signing"); until then the debug key. **Owner step:** create the key and secrets, then uninstall both apps once per device.
+- Dev builds are separate apps (`com.motionplay.tv.dev`, `com.motionplay.phone.dev`). The installed old dev TV app (`com.motionplay.tv`) is replaced by the CI build at its next update; install the new dev APK once with `dev_build.sh --apk` + `dev.sh install`.
+- `dev.sh` scripts stop at the first failed step, retry a pack when the TV is back, work on Linux, skip TVs when looking for the phone, and only screenshot the phone app. `dev.sh install` removes an old pushed pack; the DEV label has the date.
 
 ## Tuning session 2026-11-07 (paused, not committed until the owner says so)
 
@@ -67,7 +76,7 @@ Built while the devices were unplugged (2026-10-26 night). CI and headless tests
 - Game template (untested on devices): games extend `MotionGame` in `tv/games/<name>/` with their own motion settings (`docs/game-template.md`). Left/right on the remote switches game (name shown big for 2.5 s), OK restarts, up/down hides the info text. Three example games: Härma posen (copy an arm pose, wrong arm segments turn red), Fånga stjärnorna (catch falling stars with the hands), Hoppa över stockarna (jump over rolling logs). Best score per game in `user://prefs.cfg`. Games pause while the framing hints show.
 - Phone placement guide (untested on devices): the phone shows one hint at a time (tilt from the gravity sensor, then framing) and a "Where to put the phone" help dialog that opens on first start.
 - CI: the TV test step fails unless the summary reports 0 failures and the log has no script or parse errors; every game is smoke-tested on a fake stage. The phone runs JUnit tests.
-- TV saves the last ~10 s of live data to `user://live.mpose` for debugging (`adb exec-out run-as com.motionplay.tv cat files/live.mpose`).
+- TV saves the last ~10 s of live data to `user://live.mpose` for debugging (`adb exec-out run-as com.motionplay.tv.dev cat files/live.mpose`).
 
 ## Night 2026-11-02/03: the runner game "Spring!" (untested on devices)
 

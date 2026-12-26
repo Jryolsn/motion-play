@@ -31,12 +31,26 @@ cd phone
 ./gradlew installDebug
 ```
 
-**Without a computer:** every push builds the app in GitHub Actions and publishes it as a GitHub release (`phone-v0.1.<run>`). Builds from `main` are full releases, other branches are prereleases. The last 10 are kept.
+**Without a computer:** every push builds the app in GitHub Actions and publishes it as a GitHub release (`phone-v0.1.<run>`). Builds from `main` are full releases, other branches are prereleases. The newest 5 `main` releases and the newest 10 prereleases are kept, so branch builds never remove the last `main` build.
 
 - **Obtainium** (recommended): add `https://github.com/Jryolsn/motion-play` with prereleases included and a read-only GitHub token (the repo is private). It notifies about and installs new builds.
 - **Browser:** the latest `main` build is always at https://github.com/Jryolsn/motion-play/releases/latest/download/motion-play-phone.apk (sign in to GitHub first).
 
-All builds share the debug key in `phone/app/debug.keystore`, so a new build installs over the old one. Local builds use version code 1, so install them with `adb install -r -d` when a CI build is already on the phone.
+Published builds are release builds (not debuggable). Local `./gradlew installDebug` builds are a separate app, `com.motionplay.phone.dev` ("Motion Play dev"), that installs next to the published one.
+
+### Release signing
+
+CI signs published phone and TV builds with the release key from the repository secrets `RELEASE_KEYSTORE_B64`, `RELEASE_KEYSTORE_PASSWORD` and `RELEASE_KEY_ALIAS`. While they are not set, CI falls back to the shared debug key in `phone/app/debug.keystore` (with a warning in the build log), which anyone with read access to the repo can use. To switch, once, on a computer:
+
+```sh
+keytool -genkeypair -v -keystore motion-play-release.p12 -storetype PKCS12 \
+  -alias motionplay -keyalg RSA -keysize 4096 -validity 10000
+base64 < motion-play-release.p12 | gh secret set RELEASE_KEYSTORE_B64 -R Jryolsn/motion-play
+gh secret set RELEASE_KEYSTORE_PASSWORD -R Jryolsn/motion-play   # the password you chose
+gh secret set RELEASE_KEY_ALIAS -R Jryolsn/motion-play -b motionplay
+```
+
+Keep the `.p12` file and its password backed up outside the repo: without them no one can update the installed apps. The first build with the new key cannot install over the old one, so uninstall both apps once on each device (this clears records and the saved TV address). Never use the old debug key for published builds again if the repo is made public.
 
 ### Tips
 

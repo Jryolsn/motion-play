@@ -49,4 +49,4 @@ Tuning constants sit at the top of `runner_gestures.gd` and `runner_course.gd`, 
 - TV: `tv/tests/run_tests.gd` (headless Godot; `runner_tests.gd` covers course, autopilot and gestures). Phone: JUnit in `phone/app/src/test/`.
 - CI (`.github/workflows/`) builds both apps on every push and publishes GitHub releases.
 - Fast loop without CI while tuning on the devices: see "Fast test loop" in `AGENT.md`.
-- Recording a move to tune from: the TV keeps the last ~10 s of live packets in `user://live.mpose`; pull it with `adb exec-out run-as com.motionplay.tv cat files/live.mpose > take.mpose` and replay it through `RunnerGestures` / `BodyPlacement` in a headless script.
+- Recording a move to tune from: the TV keeps the last ~10 s of live packets in `user://live.mpose`; pull it with `adb exec-out run-as com.motionplay.tv.dev cat files/live.mpose > take.mpose` and replay it through `RunnerGestures` / `BodyPlacement` in a headless script.

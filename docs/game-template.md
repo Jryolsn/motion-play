@@ -19,7 +19,10 @@ On the TV, left/right on the remote switches game and OK restarts it. The choice
 | `_game_pose(points, visibility)` | Each new pose. Points are as shown on the TV: x to the screen's right, y up, +z towards the viewer, after mirroring. |
 | `_game_jump()` | When the player jumps (`BodyMotionSettings.jump_threshold`). |
 | `_game_restart()` | OK on the remote. Clears `ui` and calls `_game_start()` by default. |
-| `player_in_view()` | False while the framing hints ask the player to move. Pause timers on it. |
+| `player_in_view()` | False while the framing hints ask the player to move. |
+| `waiting_for_player()` | True while the player is out of view, or the phone went silent during a round a person started. Pause timers on it. |
+| `begin_round()` | Call when a round starts; remembers whether a person (not the recording) plays it. |
+| `restart_if_player_arrived()` | Call each frame; restarts the round when the phone connects during a recording round. |
 | `stage.body_offset`, `stage.player_offset` | Avatar and player position in meters (see AGENT.md). |
 | `stage.hand_screen_positions()` | The avatar's hands on screen, 0..1. |
 | `stage.left_grip`, `stage.hand_closed`, `grip_changed` | Hand closing, from the finger tracking. |
@@ -40,7 +43,7 @@ Turn off the framing hints with `show_framing_hints = false` in `motion`, and th
 
 ## Best scores
 
-`best_score()` and `save_best(score)` keep one record per game title in `user://prefs.cfg`.
+`best_score()` and `save_best(score)` keep one record per game title in `user://prefs.cfg`. Use `save_round_best(score)` at the end of a round: it saves only when a person played the round, never for the recording or a demo.
 
 ## Example: Hoppa över stockarna
 

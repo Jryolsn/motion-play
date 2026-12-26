@@ -49,6 +49,13 @@ func update(packet: PosePacket, dt: float) -> void:
 		hint = _pending
 
 
+## No packets: the phone sends nothing while it sees nobody.
+func set_no_body() -> void:
+	hint = Hint.NO_BODY
+	_pending = Hint.NO_BODY
+	_pending_s = HOLD_S
+
+
 ## The hint for one packet, without the hold time.
 static func evaluate(packet: PosePacket) -> Hint:
 	if packet == null or packet.image_landmarks.size() < 33 or packet.image_aspect <= 0.0:

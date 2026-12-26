@@ -3,8 +3,12 @@ extends Node3D
 
 const AVATAR_PATH := "res://avatars/avatar.glb"
 const RECORDING_PATH := "res://recordings/sample.mpose"
-## Fall back to the recording when no live packet has arrived for this long.
-const LIVE_TIMEOUT_MS := 2000
+## No packet for this long: the phone sees nobody (it sends nothing then) or Wi-Fi hiccups.
+## Kept above 500 ms so _take() treats the gap as a restart and the hint updates at once.
+const PLAYER_GONE_MS := 700
+## Give up on the phone and show the recording after this long. Lower it (to ~3000) once
+## the phone sends a heartbeat while it sees nobody (T-070).
+const LIVE_TIMEOUT_MS := 15000
 ## The last ~10 s of live data, saved for offline debugging (pull with adb run-as).
 const CAPTURE_PATH := "user://live.mpose"
 const CAPTURE_INTERVAL_MS := 5000
@@ -104,6 +108,7 @@ var _hand_weight := [0.0, 0.0]
 
 
 func _ready() -> void:
+	MotionGame.clear_old_records()
 	_build_stage()
 	_default_settings = settings
 	_recording = PoseRecording.load_file(RECORDING_PATH)
@@ -145,8 +150,9 @@ func _process(delta: float) -> void:
 	if _receiver != null:
 		_receiver.poll()
 
-	var live := Time.get_ticks_msec() - _last_live_time < LIVE_TIMEOUT_MS
-	if live and Time.get_ticks_msec() >= _next_capture_ms:
+	var silent_ms := Time.get_ticks_msec() - _last_live_time
+	var live := silent_ms < LIVE_TIMEOUT_MS
+	if silent_ms < PLAYER_GONE_MS and Time.get_ticks_msec() >= _next_capture_ms:
 		_next_capture_ms = Time.get_ticks_msec() + CAPTURE_INTERVAL_MS
 		_receiver.save_recent(CAPTURE_PATH)
 	if live != _using_live:
@@ -168,6 +174,8 @@ func _process(delta: float) -> void:
 		if _avatar.visible:
 			_show_fingers(delta)
 
+	if _using_live and silent_ms > PLAYER_GONE_MS:
+		_framing.set_no_body()
 	framing_hint = _framing.hint if _using_live else FramingGuide.Hint.NONE
 	_framing_label.text = "" if not settings.show_framing_hints \
 		else _framing.text() if _using_live else "Starta Motion Play på telefonen för att spela"

@@ -31,10 +31,15 @@ static func segment_angles(points: PackedVector3Array, visibility := PackedFloat
 	return out
 
 
-## Largest angle between a segment and its target, in degrees. 180 if nothing is visible.
+## Largest angle between a segment and its target, in degrees. 180 if nothing is visible
+## or if one arm can't be judged at all.
 static func error(points: PackedVector3Array, visibility: PackedFloat32Array, target: Array) -> float:
+	var errors := segment_errors(points, visibility, target)
+	for arm in 2:
+		if is_nan(errors[arm * 2]) and is_nan(errors[arm * 2 + 1]):
+			return 180.0
 	var worst := -1.0
-	for e in segment_errors(points, visibility, target):
+	for e in errors:
 		if not is_nan(e):
 			worst = maxf(worst, e)
 	return 180.0 if worst < 0.0 else worst

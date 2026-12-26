@@ -214,14 +214,15 @@ func on_event(event: String, course: RunnerCourse) -> void:
 
 
 func show_state(course: RunnerCourse, phase: int, phase_time: float, source: String,
-		gestures: RunnerGestures, record: bool, top: Array[int], paused: bool) -> void:
+		gestures: RunnerGestures, record: bool, top: Array[int], paused: bool,
+		resume_in := 0.0) -> void:
 	var now := Time.get_ticks_msec()
 	var delta := clampf((now - _last_ms) / 1000.0, 0.0, 0.1) if _last_ms > 0 else 0.016
 	_last_ms = now
 	var running := phase == 1
 	if not running:
 		_passed_record = false
-	elif not _passed_record and not top.is_empty() and course.score > top[0]:
+	elif not _passed_record and source != "demo" and not top.is_empty() and course.score > top[0]:
 		_passed_record = true
 		flash_message("NYTT REKORD!", GOLD)
 	var over := phase == 2
@@ -288,7 +289,7 @@ func show_state(course: RunnerCourse, phase: int, phase_time: float, source: Str
 		if phase_time > 2.5 and source != "demo":
 			_sub.text += "\nSpring på stället eller hoppa för att köra igen"
 	else:
-		_center.text = "Paus" if paused else ""
+		_center.text = "%d" % ceili(resume_in) if resume_in > 0.0 else "Paus" if paused else ""
 		_sub.text = ""
 
 	_panel.visible = phase != 1 or paused

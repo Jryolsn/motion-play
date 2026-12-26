@@ -23,6 +23,7 @@ func _init() -> void:
 
 
 func _game_start() -> void:
+	begin_round()
 	_round = JumpRound.new()
 	_restart_in = 0.0
 	_record = false
@@ -56,6 +57,8 @@ func _exit_tree() -> void:
 func _process(delta: float) -> void:
 	if _round == null or _info == null:
 		return
+	if restart_if_player_arrived():
+		return
 	if _round.state == JumpRound.State.DONE:
 		_restart_in -= delta
 		if _restart_in <= 0.0:
@@ -63,14 +66,14 @@ func _process(delta: float) -> void:
 		return
 	_jump_left = maxf(_jump_left - delta, 0.0)
 	var airborne: bool = _jump_left > 0.0 or stage.player_offset.y > stage.settings.jump_threshold * 0.5
-	var result := _round.update(delta, airborne, not player_in_view())
+	var result := _round.update(delta, airborne, waiting_for_player())
 	if result == "hit":
 		_flash = 0.4
 	_flash = maxf(_flash - delta, 0.0)
 	_show_logs()
 	if _round.state == JumpRound.State.DONE:
 		_restart_in = RESTART_DELAY
-		_record = save_best(_round.score)
+		_record = save_round_best(_round.score)
 		_clear_logs()
 		_info.text = "Slut! %d hopp%s" % [
 			_round.score, "\nNytt rekord!" if _record else "\nRekord: %d" % best_score()

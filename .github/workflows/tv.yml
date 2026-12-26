@@ -3,7 +3,7 @@ name: TV app
 # One build per push on any branch, like the phone app.
 on:
   push:
-    paths: ["tv/**", ".github/workflows/tv.yml"]
+    paths: ["tv/**", "docs/fixtures/**", "docs/pose-protocol.md", ".github/workflows/tv.yml"]
   workflow_dispatch:
 
 concurrency:
@@ -61,11 +61,16 @@ jobs:
       - name: Import assets
         run: godot --headless --path . --import
       # Godot can exit 0 or skip tests when a script fails to parse, so check the log too.
+      # Engine errors fail the step too (for example code that needs the scene tree), apart
+      # from the avatar import. timeout keeps a hung deferred test from blocking CI.
       - name: Test
         run: |
-          godot --headless --path . --script res://tests/run_tests.gd 2>&1 | tee "$RUNNER_TEMP/tests.log"
-          grep -q "Tests done, 0 failure" "$RUNNER_TEMP/tests.log"
-          if grep -E "SCRIPT ERROR|Parse Error" "$RUNNER_TEMP/tests.log"; then exit 1; fi
+          set -o pipefail
+          log="$RUNNER_TEMP/tests.log"
+          timeout 300 godot --headless --path . --script res://tests/run_tests.gd 2>&1 | tee "$log"
+          grep -q "Tests done, 0 failure" "$log"
+          if grep -E "SCRIPT ERROR|Parse Error" "$log"; then exit 1; fi
+          if grep -E "^ERROR:" "$log" | grep -vF "res://avatars/"; then exit 1; fi
 
       - name: Export APK
         env:

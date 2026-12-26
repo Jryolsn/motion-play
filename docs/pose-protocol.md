@@ -47,3 +47,7 @@ The TV broadcasts a 7-byte datagram to `255.255.255.255:5006` once per second. T
 | 5 | 2 | Pose port (u16) |
 
 If broadcasts are blocked on the network, the phone can connect by IP instead.
+
+## Golden packets
+
+`docs/fixtures/` holds packets with a known value in every field, written by `make_fixtures.py`. The phone test `PosePacketEncoderTest` encodes the same pose and compares bytes, and the TV test `tv/tests/protocol_tests.gd` decodes them. A format change must update the script, the fixtures and both apps in one change.

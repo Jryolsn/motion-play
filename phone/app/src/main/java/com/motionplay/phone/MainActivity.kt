@@ -52,7 +52,7 @@ class MainActivity : AppCompatActivity(), PoseTracker.Listener, SensorEventListe
     private lateinit var analysisExecutor: ExecutorService
     private lateinit var tracker: PoseTracker
     private lateinit var handTracker: HandTracker
-    private lateinit var sampler: FixedRateSampler<PoseFrame>
+    private lateinit var sampler: FixedRateSampler<PoseData>
     private lateinit var tvDiscovery: TvDiscovery
     @Volatile private var udpSender: UdpSender? = null
 
@@ -148,7 +148,7 @@ class MainActivity : AppCompatActivity(), PoseTracker.Listener, SensorEventListe
 
         sampler = FixedRateSampler(SEND_RATE_HZ) { frame ->
             sendRate.tick()
-            udpSender?.send(frame.result, frame.imageWidth, frame.imageHeight, frame.hands)
+            udpSender?.send(frame)
         }
         sampler.start()
 
@@ -284,7 +284,7 @@ class MainActivity : AppCompatActivity(), PoseTracker.Listener, SensorEventListe
         val hands = handTracker.latest?.takeIf {
             handsEnabled && SystemClock.uptimeMillis() - it.timestampMs < HAND_MAX_AGE_MS
         }
-        if (result.worldLandmarks().isNotEmpty()) sampler.offer(PoseFrame(result, imageWidth, imageHeight, hands))
+        poseData(result, imageWidth, imageHeight, hands)?.let { sampler.offer(it) }
     }
 
     override fun onConfigChanged(model: PoseTracker.Model, delegate: Delegate) {

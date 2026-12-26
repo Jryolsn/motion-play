@@ -9,8 +9,6 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.SocketAddress
 import java.net.SocketTimeoutException
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
 
 /**
  * Finds the TV app by listening for the beacon it broadcasts on the local network
@@ -60,7 +58,7 @@ class TvDiscovery(context: Context, private val onFound: (InetAddress, Int) -> U
                 } catch (e: SocketTimeoutException) {
                     continue
                 }
-                val port = parseBeacon(packet) ?: continue
+                val port = TvBeacon.parse(packet.data, packet.length) ?: continue
                 val found = packet.address to port
                 if (found != last) {
                     last = found
@@ -70,18 +68,8 @@ class TvDiscovery(context: Context, private val onFound: (InetAddress, Int) -> U
         }
     }
 
-    private fun parseBeacon(packet: DatagramPacket): Int? {
-        if (packet.length < BEACON_SIZE) return null
-        val bytes = ByteBuffer.wrap(packet.data, 0, packet.length).order(ByteOrder.LITTLE_ENDIAN)
-        if (bytes.int != BEACON_MAGIC || bytes.get().toInt() != BEACON_VERSION) return null
-        return bytes.short.toInt() and 0xFFFF
-    }
-
     companion object {
         private const val TAG = "TvDiscovery"
         const val BEACON_PORT = 5006
-        private const val BEACON_MAGIC = 0x5654504D // "MPTV" little-endian
-        private const val BEACON_VERSION = 1
-        private const val BEACON_SIZE = 7
     }
 }

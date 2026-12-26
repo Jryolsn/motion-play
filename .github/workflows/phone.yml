@@ -3,7 +3,7 @@ name: Phone app
 # One build per push on any branch. Same-repo PRs show this check too.
 on:
   push:
-    paths: ["phone/**", ".github/workflows/phone.yml"]
+    paths: ["phone/**", "docs/fixtures/**", "docs/pose-protocol.md", ".github/workflows/phone.yml"]
   workflow_dispatch:
 
 concurrency:

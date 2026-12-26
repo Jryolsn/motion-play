@@ -5,8 +5,8 @@ const K := RunnerCourse.Kind
 const FakeStage := preload("res://tests/fake_stage.gd")
 
 
-static func run(check: Callable) -> void:
-	_test_autopilot(check)
+static func run(check: Callable, known_bug: Callable) -> void:
+	_test_autopilot(check, known_bug)
 	_test_standing_still(check)
 	_test_obstacles(check)
 	_test_pickups(check)
@@ -31,7 +31,7 @@ static func _run_for(course: RunnerCourse, seconds: float, controls: RunnerContr
 		controls.consume()
 
 
-static func _test_autopilot(check: Callable) -> void:
+static func _test_autopilot(check: Callable, known_bug: Callable) -> void:
 	for seed_value in [1, 2, 3, 4]:
 		var course := RunnerCourse.new(seed_value)
 		var pilot := RunnerAutopilot.new()
@@ -47,6 +47,15 @@ static func _test_autopilot(check: Callable) -> void:
 		check.call(kinds.has(K.WALL) and kinds.has(K.BAR) and kinds.has(K.HURDLE) and kinds.has(K.CRATE),
 			"every obstacle kind shows up (seed %d)" % seed_value)
 		check.call(course.difficulty > 0.5, "the course gets harder (%.2f)" % course.difficulty)
+	# The TV draws at 60 fps, so the autopilot must also hold up with half the step.
+	for seed_value in [1, 2]:
+		var course := RunnerCourse.new(seed_value)
+		var pilot := RunnerAutopilot.new()
+		for i in 60 * 150:
+			course.update(1.0 / 60.0, pilot.update(course, 1.0 / 60.0))
+		# Found while writing this test: crates late in the round get through (seed 1 ~105 s).
+		known_bug.call(course.hits == 0 and course.state == RunnerCourse.State.PLAYING, "autopilot-60fps",
+			"autopilot runs 150 s at 60 fps without a hit (seed %d: %d hits, %.0f m)" % [seed_value, course.hits, course.distance])
 
 
 static func _test_standing_still(check: Callable) -> void:
@@ -308,15 +317,13 @@ static func _test_gestures(check: Callable) -> void:
 
 ## The whole game on a live fake stage: jogging on the spot starts a round and the body
 ## drives it.
-static func smoke(check: Callable, root: Node) -> void:
+static func smoke(check: Callable, known_bug: Callable, root: Node) -> void:
 	var stage := FakeStage.new()
 	stage.live = true
 	root.add_child(stage)
 	var game := (load("res://games/runner/runner.gd") as GDScript).new() as MotionGame
 	game.stage = stage
 	stage.add_child(game)
-	if game.ui == null:
-		game._ready()
 	var vis := PackedFloat32Array()
 	var stand := _standing()
 	for i in 20:
@@ -334,11 +341,49 @@ static func smoke(check: Callable, root: Node) -> void:
 	var d: float = game._course.distance
 	game._process(0.5)
 	check.call(game._course.distance == d, "the runner pauses while the player is out of view")
+	stage.in_view = true
+
+	# The phone goes silent mid-round: the round should wait, not hand over to the autopilot.
+	stage.live = false
+	d = game._course.distance
+	for i in 30:
+		game._process(1.0 / 30.0)
+	known_bug.call(game._course.distance == d, "T-041",
+		"a body round stands still while the phone is silent (moved %.1f m)" % (game._course.distance - d))
+	stage.live = true
+
+	# A long first round moves the buildings far up the road.
+	for i in 350:
+		game._course.distance += 2.0
+		game._view.show_course(game._course, 1.0 / 30.0, true)
 	game._game_restart()
 	game._process(0.1)
 	check.call(game._phase == game.Phase.READY, "OK goes back to the start screen")
+	known_bug.call(_buildings_in_range(game) > 0, "T-042",
+		"the city is there in the second round (%d buildings in range)" % _buildings_in_range(game))
+
+	# Demo to live: a person arriving during the demo gets a fresh start screen.
+	stage.live = false
+	for i in 60:
+		game._process(1.0 / 30.0)
+	check.call(game._phase == game.Phase.RUN, "the autopilot plays a demo without a phone")
+	stage.live = true
+	for i in 3:
+		stage.pose_updated.emit(stand, vis)
+		game._process(1.0 / 30.0)
+	known_bug.call(game._phase == game.Phase.READY, "T-041",
+		"connecting the phone during the demo shows the start screen")
 	game.free()
 	stage.free()
+
+
+static func _buildings_in_range(game: Node) -> int:
+	var count := 0
+	for at: float in game._view._building_at:
+		var ahead: float = at - game._course.distance
+		if ahead > -12.0 and ahead < 140.0:
+			count += 1
+	return count
 
 
 ## Image landmarks of a player standing with the hips at u (0 left edge of the frame, not

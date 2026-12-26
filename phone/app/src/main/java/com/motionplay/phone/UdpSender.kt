@@ -6,46 +6,15 @@ import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
 import java.nio.ByteBuffer
-import java.nio.ByteOrder
 
 /** Sends pose packets over UDP in the format of docs/pose-protocol.md. Not thread-safe. */
 class UdpSender(val address: InetAddress, val port: Int) {
     private val socket = DatagramSocket()
-    private val buffer = ByteBuffer.allocate(PACKET_SIZE).order(ByteOrder.LITTLE_ENDIAN)
+    private val buffer = ByteBuffer.allocate(PosePacketEncoder.MAX_SIZE)
     private var sequence = 0
 
-    fun send(result: PoseLandmarkerResult, imageWidth: Int, imageHeight: Int, hands: HandTracker.Hands?) {
-        val world = result.worldLandmarks().firstOrNull() ?: return
-        // Visibility is only reliably filled in on the normalized landmarks.
-        val image = result.landmarks().firstOrNull() ?: return
-        if (world.size != LANDMARK_COUNT || image.size != LANDMARK_COUNT) return
-
-        buffer.clear()
-        buffer.putInt(MAGIC)
-        buffer.put(VERSION.toByte())
-        val flags = if (hands != null) FLAG_IMAGE_LANDMARKS or FLAG_HANDS else FLAG_IMAGE_LANDMARKS
-        buffer.put(flags.toByte())
-        buffer.putShort(LANDMARK_COUNT.toShort())
-        buffer.putInt(sequence++)
-        buffer.putInt(System.currentTimeMillis().toInt())
-        for (i in 0 until LANDMARK_COUNT) {
-            buffer.putFloat(world[i].x())
-            buffer.putFloat(world[i].y())
-            buffer.putFloat(world[i].z())
-            buffer.putFloat(image[i].visibility().orElse(1f))
-        }
-        // Where the body is in the frame, so the TV can move the avatar around the room.
-        buffer.putFloat(imageWidth.toFloat() / imageHeight)
-        for (i in 0 until LANDMARK_COUNT) {
-            buffer.putFloat(image[i].x())
-            buffer.putFloat(image[i].y())
-        }
-        if (hands != null) {
-            for (hand in listOf(hands.left, hands.right)) {
-                buffer.putFloat(if (hand != null) 1f else 0f)
-                for (j in 0 until HandTracker.HAND_LANDMARKS * 3) buffer.putFloat(hand?.get(j) ?: 0f)
-            }
-        }
+    fun send(pose: PoseData) {
+        PosePacketEncoder.encode(pose, sequence++, System.currentTimeMillis().toInt(), buffer)
         try {
             socket.send(DatagramPacket(buffer.array(), buffer.position(), address, port))
         } catch (e: Exception) {
@@ -57,20 +26,31 @@ class UdpSender(val address: InetAddress, val port: Int) {
 
     companion object {
         private const val TAG = "UdpSender"
-        private const val MAGIC = 0x534F504D // "MPOS" little-endian
-        private const val VERSION = 1
-        private const val FLAG_IMAGE_LANDMARKS = 1
-        private const val FLAG_HANDS = 2
-        const val LANDMARK_COUNT = 33
-        private const val PACKET_SIZE =
-            16 + LANDMARK_COUNT * 16 + 4 + LANDMARK_COUNT * 8 + 2 * (4 + HandTracker.HAND_LANDMARKS * 12)
     }
 }
 
-/** A pose result with the size of the upright frame it was detected in, and the newest hands. */
-class PoseFrame(
-    val result: PoseLandmarkerResult,
-    val imageWidth: Int,
-    val imageHeight: Int,
-    val hands: HandTracker.Hands?,
-)
+/**
+ * Copies a MediaPipe result into [PoseData], so the sampler holds no MediaPipe objects. Null
+ * if the result has no complete pose.
+ */
+fun poseData(result: PoseLandmarkerResult, imageWidth: Int, imageHeight: Int, hands: HandTracker.Hands?): PoseData? {
+    val world = result.worldLandmarks().firstOrNull() ?: return null
+    // Visibility is only reliably filled in on the normalized landmarks.
+    val image = result.landmarks().firstOrNull() ?: return null
+    val n = PosePacketEncoder.LANDMARK_COUNT
+    if (world.size != n || image.size != n) return null
+    val worldXyz = FloatArray(n * 3)
+    val visibility = FloatArray(n)
+    val imageXy = FloatArray(n * 2)
+    for (i in 0 until n) {
+        worldXyz[i * 3] = world[i].x()
+        worldXyz[i * 3 + 1] = world[i].y()
+        worldXyz[i * 3 + 2] = world[i].z()
+        visibility[i] = image[i].visibility().orElse(1f)
+        imageXy[i * 2] = image[i].x()
+        imageXy[i * 2 + 1] = image[i].y()
+    }
+    // Where the body is in the frame, so the TV can move the avatar around the room.
+    val aspect = imageWidth.toFloat() / imageHeight
+    return PoseData(worldXyz, visibility, imageXy, aspect, hands?.left, hands?.right, hands != null)
+}

@@ -59,6 +59,19 @@ class HandThrottle {
         private const val FAST_FOR_MS = 60_000L
         private const val NOT_SET = -1L
 
+        private const val MIN_HAND_AGE_MS = 200L
+        private const val MAX_HAND_AGE_MS = 500L
+
+        /**
+         * How old a hand result may be and still go out with a pose packet. Hands run on every
+         * [interval]th frame, so at a low camera rate a fixed limit would make them blink.
+         */
+        fun maxHandAgeMs(interval: Int, cameraFps: Float): Long {
+            if (interval <= 0 || cameraFps <= 0f) return MIN_HAND_AGE_MS
+            val age = ((interval + 1) * 1000f / cameraFps).toLong() + 100
+            return age.coerceIn(MIN_HAND_AGE_MS, MAX_HAND_AGE_MS)
+        }
+
         /** Maps PowerManager.THERMAL_STATUS_* (API 29+) to a heat level. */
         fun heatFor(thermalStatus: Int): Heat = when {
             thermalStatus >= 3 -> Heat.HOT // SEVERE and above

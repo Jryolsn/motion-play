@@ -2,12 +2,14 @@ package com.motionplay.phone
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Matrix
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.hardware.display.DisplayManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -18,6 +20,7 @@ import android.util.Size
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.EditText
+import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
@@ -32,6 +35,8 @@ import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import com.google.mediapipe.tasks.components.containers.NormalizedLandmark
 import com.google.mediapipe.tasks.core.Delegate
 import com.google.mediapipe.tasks.vision.poselandmarker.PoseLandmarkerResult
@@ -45,6 +50,8 @@ class MainActivity : AppCompatActivity(), PoseTracker.Listener, SensorEventListe
     private lateinit var overlay: OverlayView
     private lateinit var statsText: TextView
     private lateinit var guideText: TextView
+    private lateinit var topBar: LinearLayout
+    private var statsCollapsed = false
     private lateinit var sensorManager: SensorManager
     @Volatile private var framing = PlacementCheck.Framing.NO_PLAYER
     @Volatile private var pitch: Double? = null
@@ -62,6 +69,18 @@ class MainActivity : AppCompatActivity(), PoseTracker.Listener, SensorEventListe
     private val uiHandler = Handler(Looper.getMainLooper())
 
     @Volatile private var lensFacing = CameraSelector.LENS_FACING_FRONT
+    private var preview: Preview? = null
+    private var analysis: ImageAnalysis? = null
+    // Reused across frames; only touched on the analyzer thread.
+    private var frameBitmap: Bitmap? = null
+    // Camera bound at the low resolution because the phone is hot.
+    @Volatile private var hotCamera = false
+    private val coolCamera = Runnable {
+        if (hotCamera && handThrottle.heat == HandThrottle.Heat.NORMAL) {
+            hotCamera = false
+            startCamera()
+        }
+    }
     @Volatile private var latencyMs = 0L
     @Volatile private var configLabel = ""
     @Volatile private var errorMessage: String? = null
@@ -71,7 +90,21 @@ class MainActivity : AppCompatActivity(), PoseTracker.Listener, SensorEventListe
     private var handFrame = 0L
     // Lazy so the API 29 listener class is only loaded on devices that have it.
     private val thermalListener by lazy {
-        PowerManager.OnThermalStatusChangedListener { status -> handThrottle.heat = HandThrottle.heatFor(status) }
+        PowerManager.OnThermalStatusChangedListener { status -> onHeat(HandThrottle.heatFor(status)) }
+    }
+
+    // Turning straight from one landscape side to the other does not recreate the activity or
+    // change the configuration, so the use cases' rotation is updated from here.
+    private val displayListener = object : DisplayManager.DisplayListener {
+        override fun onDisplayChanged(displayId: Int) {
+            val display = previewView.display ?: return
+            if (display.displayId != displayId) return
+            analysis?.targetRotation = display.rotation
+            preview?.targetRotation = display.rotation
+        }
+
+        override fun onDisplayAdded(displayId: Int) = Unit
+        override fun onDisplayRemoved(displayId: Int) = Unit
     }
     @Volatile private var lastPose: List<NormalizedLandmark>? = null
 
@@ -82,7 +115,7 @@ class MainActivity : AppCompatActivity(), PoseTracker.Listener, SensorEventListe
 
     private val statsUpdater = object : Runnable {
         override fun run() {
-            statsText.text = errorMessage ?: getString(
+            statsText.text = errorMessage ?: if (statsCollapsed) connectionStatus else getString(
                 R.string.stats,
                 cameraRate.perSecond(),
                 poseRate.perSecond(),
@@ -107,6 +140,20 @@ class MainActivity : AppCompatActivity(), PoseTracker.Listener, SensorEventListe
         overlay = findViewById(R.id.overlay)
         statsText = findViewById(R.id.stats)
         guideText = findViewById(R.id.guide)
+        topBar = findViewById(R.id.top_bar)
+        applyOrientation(resources.configuration)
+        // Edge to edge is forced from target SDK 35, so keep the controls clear of bars and cutouts.
+        ViewCompat.setOnApplyWindowInsetsListener(findViewById(R.id.controls)) { v, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+            v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            insets
+        }
+        statsCollapsed = prefs.getBoolean(PREF_STATS_COLLAPSED, false)
+        statsText.setOnClickListener {
+            statsCollapsed = !statsCollapsed
+            prefs.edit().putBoolean(PREF_STATS_COLLAPSED, statsCollapsed).apply()
+        }
+        lensFacing = prefs.getInt(PREF_LENS, CameraSelector.LENS_FACING_FRONT)
         sensorManager = getSystemService(SENSOR_SERVICE) as SensorManager
         findViewById<Button>(R.id.placement_help).setOnClickListener { showPlacementHelp() }
         if (!prefs.getBoolean(PREF_HELP_SHOWN, false)) {
@@ -119,17 +166,19 @@ class MainActivity : AppCompatActivity(), PoseTracker.Listener, SensorEventListe
             } else {
                 CameraSelector.LENS_FACING_BACK
             }
+            prefs.edit().putInt(PREF_LENS, lensFacing).apply()
             startCamera()
         }
         findViewById<Button>(R.id.manual_connect).setOnClickListener { showManualConnectDialog() }
         // Hands can be compared off with: adb shell am start -n <package>/.MainActivity --es hands off
-        handsEnabled = intent.getStringExtra("hands") != "off"
+        // (only for that run; otherwise the last choice is kept).
+        handsEnabled = intent.getStringExtra("hands")?.let { it != "off" } ?: prefs.getBoolean(PREF_HANDS, true)
         val handsButton = findViewById<Button>(R.id.toggle_hands)
         handsButton.setText(if (handsEnabled) R.string.hands_on else R.string.hands_off)
         handsButton.setOnClickListener {
             handsEnabled = !handsEnabled
+            prefs.edit().putBoolean(PREF_HANDS, handsEnabled).apply()
             handsButton.setText(if (handsEnabled) R.string.hands_on else R.string.hands_off)
-            overlay.setCrops(emptyList(), BooleanArray(0))
             // The hands need the sharper camera frame; without them the pose gets by with less.
             startCamera()
         }
@@ -164,6 +213,46 @@ class MainActivity : AppCompatActivity(), PoseTracker.Listener, SensorEventListe
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        getSystemService(DisplayManager::class.java).registerDisplayListener(displayListener, uiHandler)
+    }
+
+    override fun onStop() {
+        getSystemService(DisplayManager::class.java).unregisterDisplayListener(displayListener)
+        super.onStop()
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        applyOrientation(newConfig)
+    }
+
+    /** Stats and hint side by side in landscape, where the screen is too low to stack them. */
+    private fun applyOrientation(config: Configuration) {
+        val landscape = config.orientation == Configuration.ORIENTATION_LANDSCAPE
+        topBar.orientation = if (landscape) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
+        (guideText.layoutParams as LinearLayout.LayoutParams).apply {
+            topMargin = if (landscape) 0 else dp(12)
+            marginStart = if (landscape) dp(12) else 0
+            guideText.layoutParams = this
+        }
+    }
+
+    private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
+
+    /** A hot phone drops to the low camera resolution; it goes back once cool for a while. */
+    private fun onHeat(heat: HandThrottle.Heat) {
+        handThrottle.heat = heat
+        uiHandler.removeCallbacks(coolCamera)
+        if (heat == HandThrottle.Heat.HOT && !hotCamera) {
+            hotCamera = true
+            startCamera()
+        } else if (heat == HandThrottle.Heat.NORMAL && hotCamera) {
+            uiHandler.postDelayed(coolCamera, COOL_DOWN_MS)
+        }
+    }
+
     override fun onResume() {
         super.onResume()
         uiHandler.post(statsUpdater)
@@ -181,6 +270,7 @@ class MainActivity : AppCompatActivity(), PoseTracker.Listener, SensorEventListe
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             getSystemService(PowerManager::class.java).removeThermalStatusListener(thermalListener)
         }
+        uiHandler.removeCallbacks(coolCamera)
         sensorManager.unregisterListener(this)
         super.onPause()
     }
@@ -202,8 +292,10 @@ class MainActivity : AppCompatActivity(), PoseTracker.Listener, SensorEventListe
         providerFuture.addListener({
             // Same aspect ratio for preview and analysis so the overlay lines up with the preview.
             val aspectRatio = AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY
+            val rotation = previewView.display?.rotation
             val preview = Preview.Builder()
                 .setResolutionSelector(ResolutionSelector.Builder().setAspectRatioStrategy(aspectRatio).build())
+                .apply { rotation?.let { setTargetRotation(it) } }
                 .build()
                 .also { it.setSurfaceProvider(previewView.surfaceProvider) }
 
@@ -211,7 +303,7 @@ class MainActivity : AppCompatActivity(), PoseTracker.Listener, SensorEventListe
                 .setAspectRatioStrategy(aspectRatio)
                 .setResolutionStrategy(
                     ResolutionStrategy(
-                        if (handsEnabled) Size(1280, 960) else Size(640, 480),
+                        if (handsEnabled && !hotCamera) Size(1280, 960) else Size(640, 480),
                         ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER,
                     ),
                 )
@@ -220,12 +312,15 @@ class MainActivity : AppCompatActivity(), PoseTracker.Listener, SensorEventListe
                 .setResolutionSelector(analysisResolution)
                 .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                 .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
+                .apply { rotation?.let { setTargetRotation(it) } }
                 .build()
                 .also { it.setAnalyzer(analysisExecutor, ::analyze) }
 
             val selector = CameraSelector.Builder().requireLensFacing(lensFacing).build()
             val provider = providerFuture.get()
             provider.unbindAll()
+            this.preview = preview
+            this.analysis = analysis
             try {
                 provider.bindToLifecycle(this, selector, preview, analysis)
             } catch (e: Exception) {
@@ -238,13 +333,34 @@ class MainActivity : AppCompatActivity(), PoseTracker.Listener, SensorEventListe
         cameraRate.tick()
         overlay.mirrored = lensFacing == CameraSelector.LENS_FACING_FRONT
         val rotation = image.imageInfo.rotationDegrees
-        val source = image.use { it.toBitmap() }
-        tracker.detect(toUprightBitmap(source, rotation))
+        val source = image.use { copyFrame(it) }
+        val upright = toUprightBitmap(source, rotation)
+        // MediaPipe keeps the bitmap after detectAsync returns, so it never gets the reused one.
+        tracker.detect(if (upright === frameBitmap) upright.copy(Bitmap.Config.ARGB_8888, false) else upright)
+        if (!handsEnabled || handThrottle.interval == 0) {
+            // Clears here, on the analyzer thread, so a running frame can't put old squares back.
+            overlay.setCrops(emptyList(), BooleanArray(0))
+            return
+        }
         // The throttle skips frames when the pose falls behind and pauses hands on a hot phone.
-        if (handsEnabled && handThrottle.shouldRun(handFrame++)) {
+        if (handThrottle.shouldRun(handFrame++)) {
             handTracker.detect(source, rotation, lastPose)
             overlay.setCrops(handTracker.crops, handTracker.found, handTracker.imagePoints)
         }
+    }
+
+    /**
+     * Copies the frame into a bitmap kept across frames, instead of a new 1280x960 one each
+     * time. Only read synchronously within [analyze]. Rows with padding fall back to toBitmap.
+     */
+    private fun copyFrame(image: ImageProxy): Bitmap {
+        val plane = image.planes[0]
+        if (plane.pixelStride != 4 || plane.rowStride != image.width * 4) return image.toBitmap()
+        val bitmap = frameBitmap?.takeIf { it.width == image.width && it.height == image.height }
+            ?: Bitmap.createBitmap(image.width, image.height, Bitmap.Config.ARGB_8888).also { frameBitmap = it }
+        plane.buffer.rewind()
+        bitmap.copyPixelsFromBuffer(plane.buffer)
+        return bitmap
     }
 
     /**
@@ -281,8 +397,9 @@ class MainActivity : AppCompatActivity(), PoseTracker.Listener, SensorEventListe
             },
         )
         lastPose = result.landmarks().firstOrNull()
+        val maxAge = HandThrottle.maxHandAgeMs(handThrottle.interval, cameraRate.perSecond())
         val hands = handTracker.latest?.takeIf {
-            handsEnabled && SystemClock.uptimeMillis() - it.timestampMs < HAND_MAX_AGE_MS
+            handsEnabled && SystemClock.uptimeMillis() - it.timestampMs < maxAge
         }
         if (result.worldLandmarks().isNotEmpty()) sampler.offer(PoseFrame(result, imageWidth, imageHeight, hands))
     }
@@ -371,11 +488,14 @@ class MainActivity : AppCompatActivity(), PoseTracker.Listener, SensorEventListe
     private companion object {
         const val SEND_RATE_HZ = 30
         const val POSE_INPUT_SIZE = 640
-        const val HAND_MAX_AGE_MS = 200L
+        const val COOL_DOWN_MS = 30_000L
         const val STATS_INTERVAL_MS = 500L
         const val TV_PORT = 5005
         const val PREF_TV_IP = "tv_ip"
         const val PREF_HELP_SHOWN = "placement_help_shown"
+        const val PREF_LENS = "lens_facing"
+        const val PREF_HANDS = "hands_enabled"
+        const val PREF_STATS_COLLAPSED = "stats_collapsed"
         val IP_PATTERN = Regex("""\d{1,3}(\.\d{1,3}){3}""")
     }
 }

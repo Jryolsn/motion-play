@@ -14,46 +14,62 @@ import java.nio.ByteOrder
 
 /**
  * Finds the TV app by listening for the beacon it broadcasts on the local network
- * (see docs/pose-protocol.md). [onFound] runs on a background thread whenever the TV's
- * address or port changes.
+ * (see docs/pose-protocol.md). [onBeacon] runs on a background thread for every valid beacon,
+ * which also tells that the TV app is still running. Call [start] and [stop] from one thread;
+ * it can be started again after a stop.
  */
-class TvDiscovery(context: Context, private val onFound: (InetAddress, Int) -> Unit) {
+class TvDiscovery(context: Context, private val onBeacon: (InetAddress, Int) -> Unit) {
     private val multicastLock = (context.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager)
         .createMulticastLock("motion-play").apply { setReferenceCounted(false) }
 
-    @Volatile private var running = false
-    private var thread: Thread? = null
+    /** One start/stop cycle, so an old thread can never see the next run's flag. */
+    private class Run {
+        @Volatile var running = true
+        @Volatile var socket: DatagramSocket? = null
+    }
+
+    private var run: Run? = null
 
     fun start() {
-        if (running) return
-        running = true
+        if (run != null) return
+        val current = Run().also { run = it }
         // Many phones drop broadcast packets unless a multicast lock is held.
         multicastLock.acquire()
-        thread = Thread({
-            try {
-                listen()
-            } catch (e: Exception) {
-                if (running) Log.w(TAG, "Discovery stopped", e)
-            }
-        }, "TvDiscovery").also { it.start() }
+        Thread({ loop(current) }, "TvDiscovery").start()
     }
 
     fun stop() {
-        running = false
-        thread?.interrupt()
-        thread = null
+        val current = run ?: return
+        run = null
+        current.running = false
+        // Closing makes a blocked receive() throw at once.
+        current.socket?.close()
         if (multicastLock.isHeld) multicastLock.release()
     }
 
-    private fun listen() {
-        var last: Pair<InetAddress, Int>? = null
+    private fun loop(run: Run) {
+        while (run.running) {
+            try {
+                listen(run)
+            } catch (e: Exception) {
+                if (!run.running) break
+                // For example port 5006 taken by another app: try again until it is free.
+                Log.w(TAG, "Discovery failed, retrying", e)
+                Thread.sleep(RETRY_MS)
+            }
+        }
+    }
+
+    private fun listen(run: Run) {
         val buffer = ByteArray(64)
         DatagramSocket(null as SocketAddress?).use { socket ->
+            run.socket = socket
+            if (!run.running) return
             socket.reuseAddress = true
             socket.broadcast = true
             socket.soTimeout = 1000
             socket.bind(InetSocketAddress(BEACON_PORT))
-            while (running) {
+            while (run.running) {
                 val packet = DatagramPacket(buffer, buffer.size)
                 try {
                     socket.receive(packet)
@@ -61,11 +77,8 @@ class TvDiscovery(context: Context, private val onFound: (InetAddress, Int) -> U
                     continue
                 }
                 val port = parseBeacon(packet) ?: continue
-                val found = packet.address to port
-                if (found != last) {
-                    last = found
-                    onFound(packet.address, port)
-                }
+                if (port == 0) continue
+                if (run.running) onBeacon(packet.address, port)
             }
         }
     }
@@ -83,5 +96,6 @@ class TvDiscovery(context: Context, private val onFound: (InetAddress, Int) -> U
         private const val BEACON_MAGIC = 0x5654504D // "MPTV" little-endian
         private const val BEACON_VERSION = 1
         private const val BEACON_SIZE = 7
+        private const val RETRY_MS = 2_000L
     }
 }

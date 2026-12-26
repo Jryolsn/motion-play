@@ -1,5 +1,6 @@
 package com.motionplay.phone
 
+import android.net.Network
 import android.util.Log
 import com.google.mediapipe.tasks.vision.poselandmarker.PoseLandmarkerResult
 import java.net.DatagramPacket
@@ -8,17 +9,28 @@ import java.net.InetAddress
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
-/** Sends pose packets over UDP in the format of docs/pose-protocol.md. Not thread-safe. */
-class UdpSender(val address: InetAddress, val port: Int) {
-    private val socket = DatagramSocket()
+/**
+ * Sends pose packets over UDP in the format of docs/pose-protocol.md. Not thread-safe.
+ * The socket is bound to [network] (the Wi-Fi) when given, else it follows the default network.
+ */
+class UdpSender(val address: InetAddress, val port: Int, val network: Network?) {
+    private val socket = DatagramSocket().also { s ->
+        // Unbound still works when the phone is the hotspot or on Ethernet.
+        network?.let { n -> runCatching { n.bindSocket(s) }.onFailure { Log.w(TAG, "Could not bind to Wi-Fi", it) } }
+    }
     private val buffer = ByteBuffer.allocate(PACKET_SIZE).order(ByteOrder.LITTLE_ENDIAN)
     private var sequence = 0
 
-    fun send(result: PoseLandmarkerResult, imageWidth: Int, imageHeight: Int, hands: HandTracker.Hands?) {
-        val world = result.worldLandmarks().firstOrNull() ?: return
+    /** True while sends fail, for example with Wi-Fi off. */
+    @Volatile var failing = false
+        private set
+
+    /** Returns true if the packet was sent. */
+    fun send(result: PoseLandmarkerResult, imageWidth: Int, imageHeight: Int, hands: HandTracker.Hands?): Boolean {
+        val world = result.worldLandmarks().firstOrNull() ?: return false
         // Visibility is only reliably filled in on the normalized landmarks.
-        val image = result.landmarks().firstOrNull() ?: return
-        if (world.size != LANDMARK_COUNT || image.size != LANDMARK_COUNT) return
+        val image = result.landmarks().firstOrNull() ?: return false
+        if (world.size != LANDMARK_COUNT || image.size != LANDMARK_COUNT) return false
 
         buffer.clear()
         buffer.putInt(MAGIC)
@@ -46,10 +58,16 @@ class UdpSender(val address: InetAddress, val port: Int) {
                 for (j in 0 until HandTracker.HAND_LANDMARKS * 3) buffer.putFloat(hand?.get(j) ?: 0f)
             }
         }
-        try {
+        return try {
             socket.send(DatagramPacket(buffer.array(), buffer.position(), address, port))
+            if (failing) Log.i(TAG, "Sending works again")
+            failing = false
+            true
         } catch (e: Exception) {
-            Log.w(TAG, "Send failed", e)
+            // Once per failure period, not 30 stack traces a second.
+            if (!failing) Log.w(TAG, "Send failed", e)
+            failing = true
+            false
         }
     }
 

@@ -8,6 +8,7 @@ import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.RectF
 import android.os.SystemClock
+import android.util.Log
 import com.google.mediapipe.framework.image.BitmapImageBuilder
 import com.google.mediapipe.tasks.components.containers.NormalizedLandmark
 import com.google.mediapipe.tasks.core.BaseOptions
@@ -61,10 +62,19 @@ class HandTracker(private val context: Context) {
     private val submitted = ConcurrentHashMap<Long, List<Crop?>>()
     private val paint = Paint(Paint.FILTER_BITMAP_FLAG)
     @Volatile private var failed = false
+    private val stall = StallDetector(STALL_TIMEOUT_MS)
+    // Results from a closed landmarker can still arrive; they carry an older generation.
+    @Volatile private var generation = 0
+    @Volatile private var cpuRetried = false
+
+    /** False once hand tracking has failed on both GPU and CPU. */
+    @Volatile var available = true
+        private set
 
     fun start() {
         landmarker = runCatching { create(Delegate.GPU) }.getOrNull()
             ?: runCatching { create(Delegate.CPU).also { delegate = Delegate.CPU } }.getOrNull()
+        available = landmarker != null
     }
 
     /**
@@ -74,9 +84,12 @@ class HandTracker(private val context: Context) {
     fun detect(source: Bitmap, rotation: Int, pose: List<NormalizedLandmark>?) {
         if (failed) {
             failed = false
-            landmarker?.close()
-            delegate = Delegate.CPU
-            landmarker = runCatching { create(delegate) }.getOrNull()
+            recover()
+        }
+        val now = SystemClock.uptimeMillis()
+        if (landmarker != null && stall.stalled(now)) {
+            Log.w(TAG, "No hand results for ${STALL_TIMEOUT_MS} ms on $delegate")
+            recover()
         }
         val current = landmarker ?: return
         if (pose == null || pose.size < 33) {
@@ -120,15 +133,41 @@ class HandTracker(private val context: Context) {
         lastTimestampMs = timestampMs
         if (submitted.size > MAX_PENDING) submitted.clear()
         submitted[timestampMs] = newCrops
-        current.detectAsync(BitmapImageBuilder(tiles).build(), timestampMs)
+        stall.submitted(now)
+        try {
+            current.detectAsync(BitmapImageBuilder(tiles).build(), timestampMs)
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "detectAsync failed on $delegate", e)
+            recover()
+        }
     }
 
+    /** Never throws: a failed graph throws from close() since no error listener reaches it. */
     fun close() {
-        landmarker?.close()
+        generation++
+        landmarker?.let { old -> runCatching { old.close() }.onFailure { Log.w(TAG, "close failed", it) } }
         landmarker = null
     }
 
+    /** GPU failed: go to CPU. CPU failed: rebuild once, then switch hands off for good. */
+    private fun recover() {
+        close()
+        stall.reset()
+        submitted.clear()
+        if (delegate == Delegate.GPU) {
+            delegate = Delegate.CPU
+        } else if (cpuRetried) {
+            available = false
+            return
+        } else {
+            cpuRetried = true
+        }
+        landmarker = runCatching { create(delegate) }.getOrNull()
+        available = landmarker != null
+    }
+
     private fun create(delegate: Delegate): HandLandmarker {
+        val gen = generation
         val baseOptions = BaseOptions.builder()
             .setModelAssetPath(MODEL)
             .setDelegate(delegate)
@@ -141,13 +180,15 @@ class HandTracker(private val context: Context) {
             .setMinHandDetectionConfidence(0.3f)
             .setMinHandPresenceConfidence(0.3f)
             .setMinTrackingConfidence(0.3f)
-            .setResultListener { result, _ -> handleResult(result) }
-            .setErrorListener { failed = delegate == Delegate.GPU }
+            .setResultListener { result, _ -> if (gen == generation) handleResult(result) }
+            .setErrorListener { if (gen == generation && delegate == Delegate.GPU) failed = true }
             .build()
         return HandLandmarker.createFromOptions(context, options)
     }
 
     private fun handleResult(result: HandLandmarkerResult) {
+        stall.answered()
+        cpuRetried = false
         rate.tick()
         // A hand belongs to the tile its wrist is in; the tile tells which side it is.
         val best = arrayOfNulls<FloatArray>(2)
@@ -206,6 +247,8 @@ class HandTracker(private val context: Context) {
     }
 
     companion object {
+        private const val TAG = "HandTracker"
+        private const val STALL_TIMEOUT_MS = 3_000L
         const val MODEL = "hand_landmarker.task"
         const val HAND_LANDMARKS = 21
         private const val TILE = 224

@@ -1,6 +1,7 @@
 package com.motionplay.phone
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Matrix
@@ -8,17 +9,23 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
+import android.provider.Settings
+import android.text.InputType
+import android.util.Log
 import android.util.Size
+import android.view.View
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.EditText
 import android.widget.TextView
+import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
@@ -45,6 +52,8 @@ class MainActivity : AppCompatActivity(), PoseTracker.Listener, SensorEventListe
     private lateinit var overlay: OverlayView
     private lateinit var statsText: TextView
     private lateinit var guideText: TextView
+    private lateinit var allowCameraButton: Button
+    private lateinit var switchCameraButton: Button
     private lateinit var sensorManager: SensorManager
     @Volatile private var framing = PlacementCheck.Framing.NO_PLAYER
     @Volatile private var pitch: Double? = null
@@ -54,7 +63,12 @@ class MainActivity : AppCompatActivity(), PoseTracker.Listener, SensorEventListe
     private lateinit var handTracker: HandTracker
     private lateinit var sampler: FixedRateSampler<PoseFrame>
     private lateinit var tvDiscovery: TvDiscovery
+    private lateinit var wifiNetwork: WifiNetwork
     @Volatile private var udpSender: UdpSender? = null
+    // Main thread only.
+    private val tvSelector = TvSelector<Tv>()
+    // The target came from the "Connect to TV" dialog, now or in an earlier session.
+    private var typedAddress = false
 
     private val cameraRate = RateMeter()
     private val poseRate = RateMeter()
@@ -64,8 +78,10 @@ class MainActivity : AppCompatActivity(), PoseTracker.Listener, SensorEventListe
     @Volatile private var lensFacing = CameraSelector.LENS_FACING_FRONT
     @Volatile private var latencyMs = 0L
     @Volatile private var configLabel = ""
-    @Volatile private var errorMessage: String? = null
-    @Volatile private var connectionStatus = ""
+    private val errors = ErrorState()
+    // Main thread only.
+    private var permissionMissing = false
+    private var cameraStarted = false
     @Volatile private var handsEnabled = true
     private val handThrottle = HandThrottle()
     private var handFrame = 0L
@@ -77,12 +93,14 @@ class MainActivity : AppCompatActivity(), PoseTracker.Listener, SensorEventListe
 
     private val requestCameraPermission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-            if (granted) startCamera() else statsText.setText(R.string.camera_permission_denied)
+            permissionMissing = !granted
+            if (granted) startCamera()
         }
 
     private val statsUpdater = object : Runnable {
         override fun run() {
-            statsText.text = errorMessage ?: getString(
+            val link = currentLink()
+            statsText.text = errors.message ?: getString(
                 R.string.stats,
                 cameraRate.perSecond(),
                 poseRate.perSecond(),
@@ -90,10 +108,11 @@ class MainActivity : AppCompatActivity(), PoseTracker.Listener, SensorEventListe
                 sendRate.perSecond(),
                 configLabel,
                 handsLabel(),
-                connectionStatus,
+                connectionStatus(link),
             )
             handThrottle.update(cameraRate.perSecond(), poseRate.perSecond(), SystemClock.uptimeMillis())
-            guideText.text = getString(guideMessage())
+            guideText.text = getString(guideMessage(link))
+            allowCameraButton.visibility = if (permissionMissing) View.VISIBLE else View.GONE
             uiHandler.postDelayed(this, STATS_INTERVAL_MS)
         }
     }
@@ -107,19 +126,19 @@ class MainActivity : AppCompatActivity(), PoseTracker.Listener, SensorEventListe
         overlay = findViewById(R.id.overlay)
         statsText = findViewById(R.id.stats)
         guideText = findViewById(R.id.guide)
+        allowCameraButton = findViewById(R.id.allow_camera)
+        allowCameraButton.setOnClickListener { askForCamera() }
+        switchCameraButton = findViewById(R.id.switch_camera)
         sensorManager = getSystemService(SENSOR_SERVICE) as SensorManager
         findViewById<Button>(R.id.placement_help).setOnClickListener { showPlacementHelp() }
         if (!prefs.getBoolean(PREF_HELP_SHOWN, false)) {
             prefs.edit().putBoolean(PREF_HELP_SHOWN, true).apply()
             showPlacementHelp()
         }
-        findViewById<Button>(R.id.switch_camera).setOnClickListener {
-            lensFacing = if (lensFacing == CameraSelector.LENS_FACING_BACK) {
-                CameraSelector.LENS_FACING_FRONT
-            } else {
-                CameraSelector.LENS_FACING_BACK
-            }
-            startCamera()
+        switchCameraButton.setOnClickListener {
+            val previous = lensFacing
+            lensFacing = otherLens(previous)
+            startCamera(fallbackLens = previous)
         }
         findViewById<Button>(R.id.manual_connect).setOnClickListener { showManualConnectDialog() }
         // Hands can be compared off with: adb shell am start -n <package>/.MainActivity --es hands off
@@ -147,25 +166,50 @@ class MainActivity : AppCompatActivity(), PoseTracker.Listener, SensorEventListe
         }
 
         sampler = FixedRateSampler(SEND_RATE_HZ) { frame ->
-            sendRate.tick()
-            udpSender?.send(frame.result, frame.imageWidth, frame.imageHeight, frame.hands)
+            // Only count what really left the phone.
+            if (udpSender?.send(frame.result, frame.imageWidth, frame.imageHeight, frame.hands) == true) sendRate.tick()
         }
-        sampler.start()
 
-        connectionStatus = getString(R.string.tv_searching)
-        tvDiscovery = TvDiscovery(this) { address, port -> runOnUiThread { connectTo(address, port) } }
-        tvDiscovery.start()
-        savedTvAddress()?.let { connectTo(it, TV_PORT) }
+        tvDiscovery = TvDiscovery(this) { address, port -> runOnUiThread { onBeacon(Tv(address, port)) } }
+        wifiNetwork = WifiNetwork(this) { runOnUiThread { updateSender() } }
+        savedTvAddress()?.let { address ->
+            typedAddress = prefs.getBoolean(PREF_TV_IP_TYPED, false)
+            tvSelector.choose(Tv(address, TV_PORT), manual = false, now = SystemClock.uptimeMillis())
+            updateSender()
+        }
 
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+        if (hasCameraPermission()) {
             startCamera()
         } else {
-            requestCameraPermission.launch(Manifest.permission.CAMERA)
+            permissionMissing = true
+            // After a rotation the dialog is either still showing or was already answered.
+            if (savedInstanceState == null) requestCameraPermission.launch(Manifest.permission.CAMERA)
         }
+    }
+
+    // Discovery, the Wi-Fi watch and the send clock only run while the app is visible, so a
+    // backgrounded app does not hold the multicast lock or wake the phone 30 times a second.
+    override fun onStart() {
+        super.onStart()
+        wifiNetwork.start()
+        tvDiscovery.start()
+        sampler.start()
+    }
+
+    override fun onStop() {
+        sampler.stop()
+        tvDiscovery.stop()
+        wifiNetwork.stop()
+        super.onStop()
     }
 
     override fun onResume() {
         super.onResume()
+        // The permission may have been granted in the system settings meanwhile.
+        if (hasCameraPermission()) {
+            permissionMissing = false
+            if (!cameraStarted) startCamera()
+        }
         uiHandler.post(statsUpdater)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             getSystemService(PowerManager::class.java).addThermalStatusListener(mainExecutor, thermalListener)
@@ -186,9 +230,8 @@ class MainActivity : AppCompatActivity(), PoseTracker.Listener, SensorEventListe
     }
 
     override fun onDestroy() {
-        sampler.stop()
         udpSender?.close()
-        tvDiscovery.stop()
+        udpSender = null
         analysisExecutor.execute {
             tracker.close()
             handTracker.close()
@@ -197,9 +240,30 @@ class MainActivity : AppCompatActivity(), PoseTracker.Listener, SensorEventListe
         super.onDestroy()
     }
 
-    private fun startCamera() {
+    private fun hasCameraPermission() =
+        ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+
+    /** The dialog while Android still shows it, else the app's settings page. */
+    private fun askForCamera() {
+        if (shouldShowRequestPermissionRationale(Manifest.permission.CAMERA)) {
+            requestCameraPermission.launch(Manifest.permission.CAMERA)
+        } else {
+            startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))
+        }
+    }
+
+    private fun otherLens(lens: Int) =
+        if (lens == CameraSelector.LENS_FACING_BACK) CameraSelector.LENS_FACING_FRONT else CameraSelector.LENS_FACING_BACK
+
+    private fun selectorFor(lens: Int) = CameraSelector.Builder().requireLensFacing(lens).build()
+
+    /** [fallbackLens]: the lens to go back to if this one cannot be opened (a lens switch). */
+    private fun startCamera(fallbackLens: Int? = null) {
+        if (!hasCameraPermission()) return
+        cameraStarted = true
         val providerFuture = ProcessCameraProvider.getInstance(this)
         providerFuture.addListener({
+            if (isDestroyed) return@addListener
             // Same aspect ratio for preview and analysis so the overlay lines up with the preview.
             val aspectRatio = AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY
             val preview = Preview.Builder()
@@ -223,13 +287,28 @@ class MainActivity : AppCompatActivity(), PoseTracker.Listener, SensorEventListe
                 .build()
                 .also { it.setAnalyzer(analysisExecutor, ::analyze) }
 
-            val selector = CameraSelector.Builder().requireLensFacing(lensFacing).build()
-            val provider = providerFuture.get()
-            provider.unbindAll()
             try {
-                provider.bindToLifecycle(this, selector, preview, analysis)
+                // get() throws if CameraX cannot start at all (no camera, blocked by policy).
+                val provider = providerFuture.get()
+                val hasOther = runCatching { provider.hasCamera(selectorFor(otherLens(lensFacing))) }.getOrDefault(false)
+                if (!runCatching { provider.hasCamera(selectorFor(lensFacing)) }.getOrDefault(false) && hasOther) {
+                    lensFacing = otherLens(lensFacing)
+                }
+                val bothLenses = hasOther && runCatching { provider.hasCamera(selectorFor(lensFacing)) }.getOrDefault(false)
+                switchCameraButton.visibility = if (bothLenses) View.VISIBLE else View.GONE
+                provider.unbindAll()
+                provider.bindToLifecycle(this, selectorFor(lensFacing), preview, analysis)
+                errors.camera = null
             } catch (e: Exception) {
-                errorMessage = getString(R.string.camera_unavailable)
+                Log.w(TAG, "Camera start failed", e)
+                if (fallbackLens != null && fallbackLens != lensFacing) {
+                    // Keep the lens that worked rather than leaving the preview black.
+                    Toast.makeText(this, R.string.camera_unavailable, Toast.LENGTH_SHORT).show()
+                    lensFacing = fallbackLens
+                    startCamera()
+                } else {
+                    errors.camera = getString(R.string.camera_unavailable)
+                }
             }
         }, ContextCompat.getMainExecutor(this))
     }
@@ -264,6 +343,7 @@ class MainActivity : AppCompatActivity(), PoseTracker.Listener, SensorEventListe
 
     private fun handsLabel(): String {
         if (!handsEnabled) return getString(R.string.hands_stats_off)
+        if (!handTracker.available) return getString(R.string.hands_stats_failed)
         val interval = handThrottle.interval
         if (interval == 0) return getString(R.string.hands_stats_hot)
         val found = handTracker.found
@@ -273,6 +353,7 @@ class MainActivity : AppCompatActivity(), PoseTracker.Listener, SensorEventListe
 
     override fun onPose(result: PoseLandmarkerResult, imageWidth: Int, imageHeight: Int, latencyMs: Long) {
         poseRate.tick()
+        errors.pose = null
         this.latencyMs = latencyMs
         overlay.setPose(result, imageWidth, imageHeight)
         framing = PlacementCheck.framing(
@@ -289,11 +370,11 @@ class MainActivity : AppCompatActivity(), PoseTracker.Listener, SensorEventListe
 
     override fun onConfigChanged(model: PoseTracker.Model, delegate: Delegate) {
         configLabel = "${model.name.lowercase()} · ${delegate.name}"
-        errorMessage = null
+        errors.pose = null
     }
 
     override fun onError(message: String) {
-        errorMessage = message
+        errors.pose = message
     }
 
     override fun onSensorChanged(event: SensorEvent) {
@@ -303,8 +384,12 @@ class MainActivity : AppCompatActivity(), PoseTracker.Listener, SensorEventListe
 
     override fun onAccuracyChanged(sensor: Sensor, accuracy: Int) = Unit
 
-    /** Phone tilt first, since the framing can't be fixed while the camera points wrong. */
-    private fun guideMessage(): Int {
+    /**
+     * The camera permission first, then the phone tilt, since the framing can't be fixed while
+     * the camera points wrong.
+     */
+    private fun guideMessage(link: TvLink): Int {
+        if (permissionMissing) return R.string.camera_permission_denied
         when (pitch?.let { PlacementCheck.tilt(it) }) {
             PlacementCheck.Tilt.CAMERA_POINTS_UP -> return R.string.guide_points_up
             PlacementCheck.Tilt.CAMERA_POINTS_DOWN -> return R.string.guide_points_down
@@ -313,7 +398,11 @@ class MainActivity : AppCompatActivity(), PoseTracker.Listener, SensorEventListe
         }
         return when (framing) {
             // Only "ready" once there is a TV to play on.
-            PlacementCheck.Framing.OK -> if (udpSender != null) R.string.guide_ready else R.string.tv_searching
+            PlacementCheck.Framing.OK -> when (link) {
+                TvLink.CONNECTED -> R.string.guide_ready
+                TvLink.WAITING -> R.string.guide_start_tv
+                TvLink.SEARCHING -> R.string.tv_searching
+            }
             PlacementCheck.Framing.NO_PLAYER -> R.string.guide_no_player
             PlacementCheck.Framing.MOVE_BACK -> R.string.guide_move_back
             PlacementCheck.Framing.SHOW_FEET -> R.string.guide_show_feet
@@ -332,50 +421,131 @@ class MainActivity : AppCompatActivity(), PoseTracker.Listener, SensorEventListe
             .show()
     }
 
+    /** Lists the TVs heard when there are several, else asks for an address. */
     private fun showManualConnectDialog() {
-        val input = EditText(this).apply {
-            hint = getString(R.string.tv_address_hint)
-            setSingleLine(true)
-            setText(prefs.getString(PREF_TV_IP, ""))
+        val tvs = tvSelector.recent(SystemClock.uptimeMillis())
+        if (tvs.size < 2) {
+            showAddressDialog()
+            return
         }
+        val labels = tvs.map { it.address.hostAddress.orEmpty() } + getString(R.string.tv_enter_address)
         AlertDialog.Builder(this)
-            .setTitle(R.string.connect_manually)
-            .setView(input)
-            .setPositiveButton(R.string.connect) { _, _ ->
-                val ip = input.text.toString().trim()
-                // Literal IPs only: getByName would do a blocking DNS lookup for host names.
-                if (IP_PATTERN.matches(ip)) {
-                    connectTo(InetAddress.getByName(ip), TV_PORT)
-                } else {
-                    connectionStatus = getString(R.string.tv_invalid_address, ip)
-                }
+            .setTitle(R.string.tv_pick)
+            .setItems(labels.toTypedArray()) { _, which ->
+                if (which < tvs.size) pickTv(tvs[which]) else showAddressDialog()
             }
             .setNegativeButton(android.R.string.cancel, null)
             .show()
     }
 
+    private fun showAddressDialog() {
+        val input = EditText(this).apply {
+            hint = getString(R.string.tv_address_hint)
+            setSingleLine(true)
+            // Digits and a dot.
+            inputType = InputType.TYPE_CLASS_PHONE
+            setText(prefs.getString(PREF_TV_IP, ""))
+        }
+        val builder = AlertDialog.Builder(this)
+            .setTitle(R.string.connect_manually)
+            .setView(input)
+            .setPositiveButton(R.string.connect, null)
+            .setNegativeButton(android.R.string.cancel, null)
+        if (tvSelector.manual) {
+            builder.setNeutralButton(R.string.tv_find_automatically) { _, _ -> tvSelector.clearManual() }
+        }
+        val dialog = builder.create()
+        dialog.setOnShowListener {
+            // Set here so an invalid address keeps the dialog open.
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val ip = input.text.toString().trim()
+                val bytes = parseIpv4(ip)
+                if (bytes == null) {
+                    input.error = getString(R.string.tv_invalid_address, ip)
+                } else {
+                    pickTv(Tv(InetAddress.getByAddress(bytes), TV_PORT))
+                    dialog.dismiss()
+                }
+            }
+        }
+        dialog.show()
+    }
+
     private val prefs by lazy { getSharedPreferences("motion_play", MODE_PRIVATE) }
 
     private fun savedTvAddress(): InetAddress? =
-        prefs.getString(PREF_TV_IP, null)?.takeIf { IP_PATTERN.matches(it) }?.let { InetAddress.getByName(it) }
+        prefs.getString(PREF_TV_IP, null)?.let { parseIpv4(it) }?.let { InetAddress.getByAddress(it) }
 
-    private fun connectTo(address: InetAddress, port: Int) {
-        val current = udpSender
-        if (current != null && current.address == address && current.port == port) return
-        udpSender = UdpSender(address, port)
-        current?.close()
-        connectionStatus = getString(R.string.tv_connected, "${address.hostAddress}:$port")
-        prefs.edit().putString(PREF_TV_IP, address.hostAddress).apply()
+    /** The user's choice wins over beacons until they clear it or the app restarts. */
+    private fun pickTv(tv: Tv) {
+        tvSelector.choose(tv, manual = true, now = SystemClock.uptimeMillis())
+        typedAddress = true
+        saveTarget(tv)
+        updateSender()
     }
 
+    private fun onBeacon(tv: Tv) {
+        if (isDestroyed) return
+        val switched = tvSelector.heard(tv, SystemClock.uptimeMillis()) ?: return
+        typedAddress = false
+        saveTarget(switched)
+        updateSender()
+    }
+
+    private fun saveTarget(tv: Tv) {
+        prefs.edit()
+            .putString(PREF_TV_IP, tv.address.hostAddress)
+            .putBoolean(PREF_TV_IP_TYPED, typedAddress)
+            .apply()
+    }
+
+    /** Makes the sender match the chosen TV and the current Wi-Fi network. */
+    private fun updateSender() {
+        if (isDestroyed) return
+        val tv = tvSelector.current ?: return
+        val network = wifiNetwork.network
+        val current = udpSender
+        // A socket bound to a lost network does not recover, so a new network needs a new one.
+        if (current != null && current.address == tv.address && current.port == tv.port && current.network == network) return
+        udpSender = UdpSender(tv.address, tv.port, network)
+        current?.close()
+    }
+
+    private fun currentLink(): TvLink {
+        val tv = tvSelector.current
+        val heard = tv?.let { tvSelector.lastHeard(it) }
+        return tvLink(
+            hasSender = udpSender != null,
+            manual = typedAddress,
+            msSinceBeacon = heard?.let { SystemClock.uptimeMillis() - it },
+        )
+    }
+
+    private fun connectionStatus(link: TvLink): String {
+        val sender = udpSender ?: return getString(R.string.tv_searching)
+        val target = "${sender.address.hostAddress}:${sender.port}"
+        if (sender.failing) return getString(R.string.tv_unreachable, target)
+        val confirmed = tvSelector.current?.let { tvSelector.lastHeard(it) }
+            ?.let { SystemClock.uptimeMillis() - it < TV_BEACON_TIMEOUT_MS } == true
+        return when {
+            link == TvLink.WAITING -> getString(R.string.tv_waiting, target)
+            confirmed -> getString(R.string.tv_connected, target)
+            else -> getString(R.string.tv_not_confirmed, target)
+        }
+    }
+
+    /** Where the TV app listens for poses. */
+    private data class Tv(val address: InetAddress, val port: Int)
+
     private companion object {
+        const val TAG = "MainActivity"
         const val SEND_RATE_HZ = 30
         const val POSE_INPUT_SIZE = 640
         const val HAND_MAX_AGE_MS = 200L
         const val STATS_INTERVAL_MS = 500L
         const val TV_PORT = 5005
         const val PREF_TV_IP = "tv_ip"
+        const val PREF_TV_IP_TYPED = "tv_ip_typed"
         const val PREF_HELP_SHOWN = "placement_help_shown"
-        val IP_PATTERN = Regex("""\d{1,3}(\.\d{1,3}){3}""")
     }
 }

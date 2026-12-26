@@ -29,5 +29,7 @@ class FixedRateSampler<T : Any>(
     fun stop() {
         scheduler?.shutdownNow()
         scheduler = null
+        // Don't send a stale pose when started again.
+        latest.set(null)
     }
 }

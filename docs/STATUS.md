@@ -1,11 +1,25 @@
 # Status
 
-Last updated: 2026-11-07
+Last updated: 2026-12-26
 
 ## Current state
 
 - Phone app: tracks the pose and sends packets at 30 Hz over UDP (`docs/pose-protocol.md`). Finds the TV from its broadcast beacon, remembers its IP, and can connect manually by IP.
 - TV app: receives live poses on port 5005 and broadcasts a discovery beacon on port 5006. Falls back to the recorded pose (`tv/recordings/sample.mpose`) when no live data has arrived for 2 s. Starts in the first-person runner "Spring!" (`tv/games/runner/`); left/right on the remote switches to the avatar games. Mirrors the avatar by default. Moves the avatar sideways, up (jump) and forward/back with the player, each axis switchable in `BodyMotionSettings`.
+
+## Phone: start, errors and finding the TV (review tickets T-071 to T-077, untested on devices)
+
+Built and unit-tested in the cloud (33 JUnit tests, debug APK builds); not run on the phone yet.
+
+- Camera permission (T-071): a denied permission shows a lasting message and an "Allow camera" button (dialog, or the app's settings page once Android stops asking). Granting in settings starts the camera on return.
+- Errors (T-072): camera and pose errors are kept apart (`ErrorState`) and clear when that part works again. A CameraX start failure shows "Could not open the camera." instead of crashing; a failed lens switch goes back to the lens that worked; "Switch camera" is hidden on one-lens phones.
+- MediaPipe (T-073): a `StallDetector` notices when frames go in but no results come out for 3 s (MediaPipe does not report runtime graph errors), then GPU falls back to CPU, CPU is rebuilt once, then an error is shown (hands: "off (failed)"). `close()` no longer throws, and late results from a closed landmarker are ignored.
+- IP address (T-074): `parseIpv4` instead of a regex and `getByName`, so `192.168.1.256` no longer crashes. The dialog stays open with an error on bad input and has a digit keyboard.
+- Connection state (T-075): "Ready to play" only once the TV's beacon has been heard in the last 5 s, or for an address typed in the dialog. A saved address without beacons shows "Start Motion Play on the TV". "Send" counts only packets that left, and a failing send logs once and shows "Can't reach the TV".
+- Discovery (T-076): `TvSelector` keeps the current TV while it is heard and moves only after 5 s of silence; a typed or picked TV wins until "Find automatically" or a restart. Several TVs are listed in "Connect to TV". Discovery retries after errors, stops at once, and runs only while the app is visible (onStart/onStop), so no multicast lock in the background.
+- Wi-Fi (T-077): the pose socket is bound to the Wi-Fi network (`WifiNetwork`), so poses don't leave over mobile data or a VPN; a new socket is made when the Wi-Fi network changes. Falls back to the default network (phone as hotspot).
+
+To test on the phone: deny the camera at first start, then allow it; start the phone app with the TV app closed; Wi-Fi off and on during play.
 
 ## Tuning session 2026-11-07 (paused, not committed until the owner says so)
 

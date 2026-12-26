@@ -4,7 +4,7 @@ set -euo pipefail
 
 # Quaternius Universal Animation Library (Standard), CC0: mannequin with a Rigify skeleton
 AVATAR_URL=https://opengameart.org/sites/default/files/universal_animation_librarystandard.zip
-AVATAR_SHA256=0000000000000000000000000000000000000000000000000000000000000000
+AVATAR_SHA256=18ff1a7215f4852b320203e8aaf02a1578b5c8eef9027fbaedfcedc7b85a3ac2
 AVATAR_FILE=Godot/AnimationLibrary_Godot_Standard.glb
 
 cd "$(dirname "$0")/.."

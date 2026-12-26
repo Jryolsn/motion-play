@@ -115,12 +115,12 @@ jobs:
           rm -f build/motion-play-tv.apk
           godot --headless --path . --export-release "Android TV" build/motion-play-tv.apk
           test -f build/motion-play-tv.apk
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      # Handed to the publish job through the cache: the account's artifact storage quota
+      # is full, and the cache has its own per-repo limit.
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          name: tv-apk
           path: tv/build/motion-play-tv.apk
-          if-no-files-found: error
-          retention-days: 7
+          key: tv-apk-${{ github.run_id }}-${{ github.run_attempt }}
 
   # Only publishes the artifact; runs no build tools or downloaded code.
   publish:
@@ -133,9 +133,11 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout: .github/scripts
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          name: tv-apk
+          path: tv/build/motion-play-tv.apk
+          key: tv-apk-${{ github.run_id }}-${{ github.run_attempt }}
+          fail-on-cache-miss: true
       # Same scheme as the phone app. --latest=false keeps the "latest" link on the phone app.
       - name: Publish build
         env:
@@ -145,7 +147,7 @@ jobs:
         run: |
           flags=(--latest=false)
           [ "$GITHUB_REF_NAME" = main ] || flags+=(--prerelease)
-          gh release create "$TAG" motion-play-tv.apk "${flags[@]}" \
+          gh release create "$TAG" tv/build/motion-play-tv.apk "${flags[@]}" \
             --target "$GITHUB_SHA" --title "TV app $TAG" \
             --notes "Built from \`${GITHUB_REF_NAME}\` at ${GITHUB_SHA::7}."
           "$GITHUB_WORKSPACE/.github/scripts/prune_releases.sh" tv-v0.1.

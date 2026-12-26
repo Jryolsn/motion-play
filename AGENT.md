@@ -27,7 +27,7 @@ Games extend `MotionGame` and live in `tv/games/<name>/`; see `docs/game-templat
 
 ## Hand tracking
 
-At 2-3 m a hand is only ~60-70 px tall even in a 1280x960 frame, so the phone does not run the hand model on the whole frame. `HandTracker` cuts a square around each wrist (placed from the previous pose) out of the full-resolution frame and puts both side by side in one 448x224 image, so one inference covers both hands. The pose model still gets a 640 px frame. Hands can be switched off on the phone (button, or `--es hands off`), which also drops the camera back to 640x480. `HandThrottle` runs hands only every Nth frame when the pose falls behind, and pauses them when the phone reports thermal status MODERATE (every 2nd frame) or SEVERE (off).
+At 2-3 m a hand is only ~60-70 px tall even in a 1280x960 frame, so the phone does not run the hand model on the whole frame. `HandTracker` cuts a square around each wrist (placed from the previous pose) out of the full-resolution frame and puts both side by side in one 448x224 image, so one inference covers both hands. The pose model still gets a 640 px frame. Hands can be switched off on the phone (button, or `--es hands off`), which also drops the camera back to 640x480. `HandThrottle` runs hands only every Nth frame when the pose falls behind, and pauses them when the phone reports thermal status MODERATE (every 2nd frame) or SEVERE (off, and the camera drops to 640x480 until it has been cool for 30 s). The camera frame bitmap is reused across frames, so it must never be passed to MediaPipe's async calls.
 
 ## Build and test
 

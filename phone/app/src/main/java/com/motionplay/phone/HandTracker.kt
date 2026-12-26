@@ -35,11 +35,22 @@ class HandTracker(private val context: Context) {
 
     /**
      * Where a tile was cut from, in upright normalized frame coordinates: the center, and the
-     * side in frame heights. [aspect] is the frame's width / height.
+     * side in frame heights. [aspect] is the frame's width / height. [wristU], [wristV] is where
+     * the pose put the wrist inside the tile (0..1 both ways).
      */
-    class Crop(val centerX: Float, val centerY: Float, val size: Float, val aspect: Float) {
+    class Crop(
+        val centerX: Float,
+        val centerY: Float,
+        val size: Float,
+        val aspect: Float,
+        val wristU: Float = 0.5f,
+        val wristV: Float = 0.5f,
+    ) {
         /** A point in the tile (0..1 both ways) in normalized frame coordinates. */
         fun toFrame(u: Float, v: Float) = Pair(centerX + (u - 0.5f) * size / aspect, centerY + (v - 0.5f) * size)
+
+        /** A point in normalized frame coordinates, in the tile (0..1 both ways). */
+        fun toTile(x: Float, y: Float) = Pair(0.5f + (x - centerX) * aspect / size, 0.5f + (y - centerY) / size)
     }
 
     @Volatile var latest: Hands? = null
@@ -80,7 +91,7 @@ class HandTracker(private val context: Context) {
         }
         val current = landmarker ?: return
         if (pose == null || pose.size < 33) {
-            crops = listOf(null, null)
+            clear()
             return
         }
 
@@ -108,19 +119,24 @@ class HandTracker(private val context: Context) {
             canvas.restore()
             crop
         }
-        crops = newCrops
         if (newCrops.all { it == null }) {
-            latest = Hands(null, null, SystemClock.uptimeMillis())
-            found = booleanArrayOf(false, false)
-            imagePoints = listOf(null, null)
+            clear()
             return
         }
+        crops = newCrops
 
         val timestampMs = maxOf(SystemClock.uptimeMillis(), lastTimestampMs + 1)
         lastTimestampMs = timestampMs
         if (submitted.size > MAX_PENDING) submitted.clear()
         submitted[timestampMs] = newCrops
         current.detectAsync(BitmapImageBuilder(tiles).build(), timestampMs)
+    }
+
+    private fun clear() {
+        crops = listOf(null, null)
+        latest = Hands(null, null, SystemClock.uptimeMillis())
+        found = booleanArrayOf(false, false)
+        imagePoints = listOf(null, null)
     }
 
     fun close() {
@@ -149,17 +165,17 @@ class HandTracker(private val context: Context) {
 
     private fun handleResult(result: HandLandmarkerResult) {
         rate.tick()
-        // A hand belongs to the tile its wrist is in; the tile tells which side it is.
+        // Without its crops a result can't be mapped back to the frame or a side.
+        val usedCrops = submitted.remove(result.timestampMs()) ?: return
         val best = arrayOfNulls<FloatArray>(2)
         val bestImage = arrayOfNulls<FloatArray>(2)
-        val bestScore = floatArrayOf(-1f, -1f)
-        val usedCrops = submitted.remove(result.timestampMs())
-        for (i in result.landmarks().indices) {
-            val slot = if (result.landmarks()[i][0].x() < 0.5f) 0 else 1
-            val score = result.handedness().getOrNull(i)?.firstOrNull()?.score() ?: 0f
+        val wrists = result.landmarks().map { it[0].x() to it[0].y() }
+        val chosen = pickHands(wrists, usedCrops)
+        for (slot in 0..1) {
+            val i = chosen[slot]
+            if (i < 0) continue
             val world = result.worldLandmarks().getOrNull(i) ?: continue
-            if (world.size != HAND_LANDMARKS || score <= bestScore[slot]) continue
-            bestScore[slot] = score
+            if (world.size != HAND_LANDMARKS) continue
             best[slot] = FloatArray(HAND_LANDMARKS * 3).also { out ->
                 world.forEachIndexed { j, l ->
                     out[j * 3] = l.x()
@@ -167,7 +183,7 @@ class HandTracker(private val context: Context) {
                     out[j * 3 + 2] = l.z()
                 }
             }
-            val crop = usedCrops?.getOrNull(slot)
+            val crop = usedCrops.getOrNull(slot)
             bestImage[slot] = crop?.let {
                 FloatArray(HAND_LANDMARKS * 2).also { out ->
                     result.landmarks()[i].forEachIndexed { j, l ->
@@ -197,7 +213,9 @@ class HandTracker(private val context: Context) {
         val size = min(max(max(hand * 3.5f, forearm), MIN_CROP_PX), height * 0.5f)
         val centerX = px(wrist) + (knuckleX - px(wrist)) * 0.6f
         val centerY = py(wrist) + (knuckleY - py(wrist)) * 0.6f
-        return Crop(centerX / width, centerY / height, size / height, width / height)
+        val crop = Crop(centerX / width, centerY / height, size / height, width / height)
+        val (wristU, wristV) = crop.toTile(wrist.x(), wrist.y())
+        return Crop(crop.centerX, crop.centerY, crop.size, crop.aspect, wristU, wristV)
     }
 
     private enum class Side(val elbow: Int, val wrist: Int, val pinky: Int, val index: Int) {
@@ -213,5 +231,34 @@ class HandTracker(private val context: Context) {
         private const val MIN_WRIST_VISIBILITY = 0.3f
         private const val MAX_PENDING = 8
         private val SIDES = listOf(Side.LEFT, Side.RIGHT)
+        /** How far a found wrist may be from the pose's wrist, in tile widths. */
+        const val MAX_WRIST_DISTANCE = 0.35f
+
+        /**
+         * Picks, per tile, the found hand whose wrist is closest to where the pose put that
+         * tile's wrist. With hands close together both can show up in one tile, so the tile
+         * a wrist lies in does not say whose hand it is.
+         *
+         * @param wrists each found hand's wrist in the combined two-tile image (0..1 both ways).
+         * @return per slot the index into [wrists], or -1.
+         */
+        fun pickHands(wrists: List<Pair<Float, Float>>, crops: List<Crop?>): IntArray {
+            val pairs = mutableListOf<Triple<Int, Int, Float>>()
+            for (slot in 0..1) {
+                val crop = crops.getOrNull(slot) ?: continue
+                wrists.forEachIndexed { i, (x, y) ->
+                    val d = hypot(x * 2 - slot - crop.wristU, y - crop.wristV)
+                    if (d <= MAX_WRIST_DISTANCE) pairs += Triple(slot, i, d)
+                }
+            }
+            val chosen = intArrayOf(-1, -1)
+            val taken = BooleanArray(wrists.size)
+            for ((slot, i, _) in pairs.sortedBy { it.third }) {
+                if (chosen[slot] >= 0 || taken[i]) continue
+                chosen[slot] = i
+                taken[i] = true
+            }
+            return chosen
+        }
     }
 }

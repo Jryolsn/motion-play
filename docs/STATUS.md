@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-11-07
+Last updated: 2026-12-26
 
 ## Current state
 
@@ -36,6 +36,13 @@ Tweaks so far:
 5. Steps are counted from the image: a knee raised above the other by 16 % of the torso (`STEP_IMAGE_THRESHOLD`), so kicking the legs sideways no longer counts better than high knees. The 3D paths stay as fallback when a packet has no image landmarks.
 
 ## Untested on devices
+
+- **Phone rotation, layout and load (review tickets T-078, T-079, T-082, T-084, 2026-12-26).** Built and unit-tested, not run on a device. Test:
+  1. Pick the back camera and hands off, rotate through portrait and both landscape sides (directly from one to the other), also with the rotation lock on. The skeleton should lie on the player and tracking should resume within about 1 s (no model reload). Restart the app: the camera and hands choice are kept (`--es hands off` still overrides for one run).
+  2. On Android 15+ with three-button navigation: the stats box and buttons stay clear of the status bar, cutout and navigation bar; the three bottom buttons share one row without overlapping at 360 dp, also at font scale 1.3. Tap the stats box to collapse it to the connection line.
+  3. The launcher shows the stick-figure icon.
+  4. `adb shell cmd thermalservice override-status 3`: hand squares disappear, the camera drops to 640x480; after `reset` it goes back to 1280x960 after 30 s.
+  5. Both fists together in front of the chest: left and right grip on the TV do not swap. Nobody in view: stats say `0 found`.
 
 Built while the devices were unplugged (2026-10-26 night). CI and headless tests pass, but nothing below has run on the phone or TV yet.
 

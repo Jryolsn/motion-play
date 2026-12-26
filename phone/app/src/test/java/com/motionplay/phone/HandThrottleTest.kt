@@ -54,4 +54,14 @@ class HandThrottleTest {
         throttle.heat = HandThrottle.heatFor(0)
         assertEquals(1, throttle.interval)
     }
+
+    @Test
+    fun handAgeLimitFollowsIntervalAndCameraRate() {
+        assertEquals(200L, HandThrottle.maxHandAgeMs(1, 30f))
+        // Every third frame at 15 fps: a new result about every 267 ms.
+        assertEquals(366L, HandThrottle.maxHandAgeMs(3, 15f))
+        assertEquals(500L, HandThrottle.maxHandAgeMs(3, 5f))
+        assertEquals(200L, HandThrottle.maxHandAgeMs(0, 30f))
+        assertEquals(200L, HandThrottle.maxHandAgeMs(2, 0f))
+    }
 }

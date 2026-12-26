@@ -29,6 +29,10 @@ var stage
 ## Full-screen layer above the stage for the game's own UI.
 var ui: Control
 
+## Whether a person (not the recording) played the current round, see begin_round().
+var _round_live := false
+var _was_live := false
+
 
 func _ready() -> void:
 	var layer := CanvasLayer.new()
@@ -89,6 +93,24 @@ func _game_restart() -> void:
 	_game_start()
 
 
+## Bump to clear saved records once, after a fix that made old ones meaningless.
+const RECORDS_VERSION := 1
+
+
+## Before version 1 the demo and the recording saved records too (T-040), so old
+## records are cleared once.
+static func clear_old_records(path := PREFS_PATH) -> void:
+	var prefs := ConfigFile.new()
+	prefs.load(path)
+	if prefs.get_value("game", "records_version", 0) >= RECORDS_VERSION:
+		return
+	for section in ["best", "top"]:
+		if prefs.has_section(section):
+			prefs.erase_section(section)
+	prefs.set_value("game", "records_version", RECORDS_VERSION)
+	prefs.save(path)
+
+
 ## The best score saved for this game, 0 if none.
 func best_score() -> int:
 	var prefs := ConfigFile.new()
@@ -111,3 +133,37 @@ func save_best(score: int) -> bool:
 ## the demo recording plays.
 func player_in_view() -> bool:
 	return stage.player_in_view()
+
+
+## True when a person plays (phone live), false while the recording or a demo plays.
+func player_is_live() -> bool:
+	return stage.has_method("is_live") and stage.is_live()
+
+
+## Call when a round starts: remembers whether a person plays it.
+func begin_round() -> void:
+	_round_live = player_is_live()
+	_was_live = _round_live
+
+
+## Pause timers on this: the player is out of view, or the phone went silent mid-round.
+func waiting_for_player() -> bool:
+	return not player_in_view() or (_round_live and not player_is_live())
+
+
+## Call every frame. When the phone connects during a recording round, starts a fresh
+## round so the recording's points are not inherited. Returns true if it restarted.
+func restart_if_player_arrived() -> bool:
+	var live := player_is_live()
+	var arrived := live and not _was_live
+	_was_live = live
+	if arrived and not _round_live:
+		_game_restart()
+		return true
+	return false
+
+
+## Saves the score as a record only if a person played the whole round. Returns true on a
+## new record.
+func save_round_best(score: int) -> bool:
+	return _round_live and player_is_live() and save_best(score)

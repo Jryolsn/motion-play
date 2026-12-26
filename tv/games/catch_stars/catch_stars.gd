@@ -18,6 +18,7 @@ func _init() -> void:
 
 
 func _game_start() -> void:
+	begin_round()
 	_round = StarRound.new()
 	_restart_in = 0.0
 	_record = false
@@ -40,6 +41,8 @@ func _game_start() -> void:
 func _process(delta: float) -> void:
 	if _round == null or _info == null:
 		return
+	if restart_if_player_arrived():
+		return
 	if _round.state == StarRound.State.DONE:
 		_restart_in -= delta
 		if _restart_in <= 0.0:
@@ -47,10 +50,10 @@ func _process(delta: float) -> void:
 		return
 	var size := ui.get_viewport_rect().size
 	_round.aspect = size.x / size.y
-	_round.update(delta, stage.hand_screen_positions(), not player_in_view())
+	_round.update(delta, stage.hand_screen_positions(), waiting_for_player())
 	if _round.state == StarRound.State.DONE:
 		_restart_in = RESTART_DELAY
-		_record = save_best(_round.score)
+		_record = save_round_best(_round.score)
 		_info.text = "Tiden är ute! %d stjärnor%s" % [
 			_round.score, "\nNytt rekord!" if _record else "\nRekord: %d" % best_score()
 		]

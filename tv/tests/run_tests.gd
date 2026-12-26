@@ -4,6 +4,7 @@ extends SceneTree
 const Main := preload("res://scripts/main.gd")
 const GameTests := preload("res://tests/game_tests.gd")
 const RunnerTests := preload("res://tests/runner_tests.gd")
+const RoundTests := preload("res://tests/round_tests.gd")
 
 var _failures := 0
 
@@ -23,6 +24,8 @@ func _initialize() -> void:
 	RunnerTests.run(_check)
 	GameTests.smoke(_check, root)
 	RunnerTests.smoke(_check, root)
+	RoundTests.run(_check, root)
+	_test_player_gone()
 	print("Tests done, %d failure(s)" % _failures)
 	quit(1 if _failures > 0 else 0)
 
@@ -442,3 +445,24 @@ func _test_framing() -> void:
 	_check(guide.hint == FramingGuide.Hint.NONE, "a short change does not flicker the hint")
 	guide.update(empty, 0.4)
 	_check(guide.hint == FramingGuide.Hint.NO_BODY, "a lasting change shows")
+
+
+## No packets means nobody in view: the game pauses at once, and the recording only takes
+## over after LIVE_TIMEOUT_MS (T-002).
+func _test_player_gone() -> void:
+	var main: Node = (load("res://main.tscn") as PackedScene).instantiate()
+	root.add_child(main)
+	if main.camera == null:
+		main._ready()
+	var recording := PoseRecording.load_file("res://recordings/sample.mpose")
+	main._on_packet_received(recording.packets[30])
+	main._process(0.016)
+	_check(main.is_live(), "a packet makes the stage live")
+	main._last_live_time -= 1000
+	main._process(0.016)
+	_check(main.is_live() and main.framing_hint == FramingGuide.Hint.NO_BODY and not main.player_in_view(),
+		"no packets for 1 s asks the player to stand in front of the phone")
+	main._last_live_time -= 15000
+	main._process(0.016)
+	_check(not main.is_live(), "no packets for 16 s gives up on the phone")
+	main.free()

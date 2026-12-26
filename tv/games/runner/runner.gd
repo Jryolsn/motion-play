@@ -16,6 +16,12 @@ const OVER_HOLD_S := 2.5
 const DEMO_RESTART_S := 5.0
 ## Keyboard input counts for this long after the last key.
 const KEYS_TIMEOUT_MS := 10000
+## A body round waits for the player when no pose has come for this long.
+const STALE_POSE_S := 0.5
+## A body round left without a player this long is saved and dropped.
+const LOST_PLAYER_S := 30.0
+## Countdown after a pause before the course moves again.
+const RESUME_S := 2.0
 
 var _course: RunnerCourse
 var _gestures := RunnerGestures.new()
@@ -26,6 +32,13 @@ var _phase := Phase.READY
 var _phase_time := 0.0
 var _start_hold := 0.0
 var _record := false
+## Who started the current round ("body", "keys" or "demo"); it keeps the round.
+var _round_source := "demo"
+## False while the current round still has to be saved.
+var _saved := true
+var _lost_for := 0.0
+var _was_paused := false
+var _resume_in := 0.0
 var _view: Node3D
 var _hud: Control
 var _sfx: RunnerSfx
@@ -57,6 +70,7 @@ func _game_start() -> void:
 
 
 func _exit_tree() -> void:
+	_save_round()
 	if _sfx != null:
 		_sfx.set_running(false, 0.0)
 
@@ -99,6 +113,10 @@ func _is_live() -> bool:
 
 
 func _using_keys() -> bool:
+	if _phase == Phase.RUN and _round_source == "keys":
+		return true
+	if Input.is_physical_key_pressed(KEY_SHIFT) or Input.is_physical_key_pressed(KEY_S):
+		return true
 	return Time.get_ticks_msec() - _keys_used_ms < KEYS_TIMEOUT_MS
 
 
@@ -110,8 +128,8 @@ func _source() -> String:
 	return "body" if _is_live() else "demo"
 
 
-func _controls(delta: float) -> RunnerControls:
-	match _source():
+func _controls(source: String, delta: float) -> RunnerControls:
+	match source:
 		"keys":
 			return _read_keys()
 		"body":
@@ -143,6 +161,9 @@ func _unhandled_input(event: InputEvent) -> void:
 		_:
 			return
 	_keys_used_ms = Time.get_ticks_msec()
+	# Space is also ui_accept, which would restart the round on the stage.
+	if is_inside_tree():
+		get_viewport().set_input_as_handled()
 
 
 func _process(delta: float) -> void:
@@ -151,8 +172,37 @@ func _process(delta: float) -> void:
 	_phase_time += delta
 	_clock += delta
 	var source := _source()
-	var controls := _controls(delta)
-	var paused := source == "body" and not player_in_view()
+	if _phase == Phase.RUN and _round_source == "demo" and source != "demo":
+		# A person arrived during the demo: give them a fresh course and the start screen.
+		_new_course()
+		_set_phase(Phase.READY)
+	var waiting := false
+	if _phase == Phase.RUN and _round_source == "body" and source != "keys":
+		waiting = source == "demo" or _clock - _last_pose_at > STALE_POSE_S
+		# The autopilot never takes over the player's round.
+		source = "body"
+	if waiting and _lost_for == 0.0:
+		_gestures.controls.run = 0.0
+		_gestures.controls.duck = false
+		_gestures.controls.consume()
+	_lost_for = _lost_for + delta if waiting else 0.0
+	if _lost_for > LOST_PLAYER_S:
+		_save_round()
+		_new_course()
+		_set_phase(Phase.READY)
+		waiting = false
+		_lost_for = 0.0
+	var controls := _controls(source, delta)
+	var paused := waiting or source == "body" and not player_in_view()
+	if _phase == Phase.RUN and _was_paused and not paused:
+		_resume_in = RESUME_S
+		_hud.flash_message("GÖR DIG REDO")
+	_was_paused = paused and _phase == Phase.RUN
+	if _resume_in > 0.0:
+		_resume_in = maxf(_resume_in - delta, 0.0)
+		paused = true
+		if _resume_in == 0.0:
+			_hud.flash_message("KÖR!")
 	match _phase:
 		Phase.READY:
 			_course.update(0.0, controls, true)
@@ -162,8 +212,7 @@ func _process(delta: float) -> void:
 			_course.update(delta, controls, paused)
 			_react(_course.events)
 			if _course.state == RunnerCourse.State.OVER:
-				_record = save_best(_course.score)
-				_save_top(_course.score)
+				_save_round()
 				_sfx.play("record" if _record else "over")
 				_set_phase(Phase.OVER)
 		Phase.OVER:
@@ -175,7 +224,8 @@ func _process(delta: float) -> void:
 	controls.consume()
 	_sfx.set_running(_phase == Phase.RUN and not paused, _course.speed_factor())
 	_view.show_course(_course, delta, _phase == Phase.RUN and not paused)
-	_hud.show_state(_course, _phase, _phase_time, source, _gestures, _record, _top, paused)
+	_hud.show_state(_course, _phase, _phase_time, source, _gestures, _record, _top, paused,
+		_resume_in)
 
 
 func _wants_start(controls: RunnerControls, delta: float) -> bool:
@@ -184,6 +234,12 @@ func _wants_start(controls: RunnerControls, delta: float) -> bool:
 
 
 func _start_round() -> void:
+	_round_source = _source()
+	_saved = false
+	_record = false
+	_lost_for = 0.0
+	_was_paused = false
+	_resume_in = 0.0
 	_gestures.recenter()
 	_keys.lane = 0
 	_set_phase(Phase.RUN)
@@ -198,7 +254,24 @@ func _react(events: PackedStringArray) -> void:
 		_hud.on_event(e, _course)
 
 
+## Saves the current round once, if a person played it.
+func _save_round() -> void:
+	if _saved or _course == null or _round_source == "demo":
+		return
+	_saved = true
+	_record = save_best(_course.score)
+	_save_top(_course.score)
+
+
+## Android can kill a paused app without _exit_tree: keep the best score safe.
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_PAUSED and not _saved and _course != null \
+			and _round_source != "demo":
+		save_best(_course.score)
+
+
 func _game_restart() -> void:
+	_save_round()
 	for child in ui.get_children():
 		child.queue_free()
 	_hud = null

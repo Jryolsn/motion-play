@@ -1,11 +1,25 @@
 # Status
 
-Last updated: 2026-11-07
+Last updated: 2026-12-26
 
 ## Current state
 
 - Phone app: tracks the pose and sends packets at 30 Hz over UDP (`docs/pose-protocol.md`). Finds the TV from its broadcast beacon, remembers its IP, and can connect manually by IP.
-- TV app: receives live poses on port 5005 and broadcasts a discovery beacon on port 5006. Falls back to the recorded pose (`tv/recordings/sample.mpose`) when no live data has arrived for 2 s. Starts in the first-person runner "Spring!" (`tv/games/runner/`); left/right on the remote switches to the avatar games. Mirrors the avatar by default. Moves the avatar sideways, up (jump) and forward/back with the player, each axis switchable in `BodyMotionSettings`.
+- TV app: receives live poses on port 5005 and broadcasts a discovery beacon on port 5006. No packet for 0.7 s means nobody is in view: the game pauses and asks the player to stand in front of the phone. Falls back to the recorded pose (`tv/recordings/sample.mpose`) only when no live data has arrived for 15 s. Starts in the first-person runner "Spring!" (`tv/games/runner/`); left/right on the remote switches to the avatar games. Mirrors the avatar by default. Moves the avatar sideways, up (jump) and forward/back with the player, each axis switchable in `BodyMotionSettings`.
+
+## Code review fixes, session A (2026-12-26)
+
+Tickets from the 2026-12-26 review (`tickets/INDEX.md` in the project files): rounds, pause and records. Headless tests in `tv/tests/round_tests.gd`; not yet tried on the TV.
+
+- T-042: the runner's buildings are back at the start after every restart.
+- T-002: no packets for 0.7 s pauses the game with "Ställ dig framför telefonen"; the demo waits 15 s (`LIVE_TIMEOUT_MS`, lower it to ~3 s once the phone heartbeat T-070 is in).
+- T-041: a round keeps its owner. The autopilot never plays a body round; it waits (after 30 s it is saved and dropped) and counts down "GÖR DIG REDO 2 1" before moving again. A phone connecting during the demo gets the start screen. Avatar games pause while the phone is silent and restart when a phone arrives during a recording round.
+- T-040: demo and recording rounds save no records. Old records are cleared once (`records_version` in `prefs.cfg`), which also clears real ones.
+- T-043: the runner saves a round ended with OK, left/right, back or app pause.
+- T-055: "Härma posen" scores no stale match and needs both arms.
+- T-057: Space no longer restarts on a computer; a keyboard round stays on the keyboard.
+
+Test on the TV: walk out of view mid-run for 5 s and for 20 s; connect the phone during the demo; beat the record and press OK; check that houses line the road in the second round.
 
 ## Tuning session 2026-11-07 (paused, not committed until the owner says so)
 

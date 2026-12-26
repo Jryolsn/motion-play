@@ -86,6 +86,15 @@ func reset(course: RunnerCourse) -> void:
 		node.queue_free()
 	_things.clear()
 	_trauma = 0.0
+	# Buildings sit at absolute track positions; a new course starts at 0 again.
+	for i in _building_at.size():
+		_building_at[i] = i * BUILDING_GAP * 0.5
+	_bob = 0.0
+	_duck = 0.0
+	_land = 0.0
+	_was_jumping = false
+	_wall_shake = 0.0
+	_punch_t = [0.0, 0.0]
 
 
 ## Per frame: places everything for the course's state. running drives the effects.

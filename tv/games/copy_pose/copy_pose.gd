@@ -14,6 +14,9 @@ var _meter: ProgressBar
 var _flash := 0.0
 var _restart_in := 0.0
 var _record := false
+## Seconds since the last pose; an old match must not keep scoring.
+var _pose_age := 0.0
+const STALE_POSE_S := 0.5
 
 
 func _init() -> void:
@@ -23,6 +26,7 @@ func _init() -> void:
 
 
 func _game_start() -> void:
+	begin_round()
 	_round = CopyPoseRound.new()
 	_error = 180.0
 	_restart_in = 0.0
@@ -62,6 +66,7 @@ func _game_start() -> void:
 
 
 func _game_pose(points: PackedVector3Array, visibility: PackedFloat32Array) -> void:
+	_pose_age = 0.0
 	_error = PoseMatcher.error(points, visibility, _round.target())
 	_segment_errors = PoseMatcher.segment_errors(points, visibility, _round.target())
 
@@ -69,17 +74,26 @@ func _game_pose(points: PackedVector3Array, visibility: PackedFloat32Array) -> v
 func _process(delta: float) -> void:
 	if _round == null or _figure == null:
 		return
+	if restart_if_player_arrived():
+		return
 	if _round.state == CopyPoseRound.State.DONE:
 		_restart_in -= delta
 		if _restart_in <= 0.0:
 			_game_restart()
 		return
-	var result := _round.update(_error, delta, not player_in_view())
+	_pose_age += delta
+	if _pose_age > STALE_POSE_S:
+		_error = 180.0
+	var result := _round.update(_error, delta, waiting_for_player())
 	if result == "scored":
 		_flash = 0.5
+	if result != "":
+		# The match was against the old target; wait for a pose against the new one.
+		_error = 180.0
+		_segment_errors = PackedFloat32Array()
 	if _round.state == CopyPoseRound.State.DONE:
 		_restart_in = RESTART_DELAY
-		_record = save_best(_round.score)
+		_record = save_round_best(_round.score)
 	_flash = maxf(_flash - delta, 0.0)
 	_show()
 
